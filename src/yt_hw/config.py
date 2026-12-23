@@ -1,0 +1,189 @@
+"""Local runtime configuration loaded after entry, never at import time."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from platformdirs import user_data_dir
+from pydantic import SecretStr
+
+from yt_hw.domain.errors import ConfigError, UnsupportedDeployment
+from yt_hw.domain.model.proposal import PolicySettings
+
+VERIFIED_BASE_URL = "https://www.yuketang.cn"
+VERIFIED_HOST = "www.yuketang.cn"
+
+
+@dataclass(frozen=True, slots=True)
+class DataPaths:
+    """All mutable local state lives under one user-data directory."""
+
+    home: Path
+
+    @property
+    def database_path(self) -> Path:
+        return self.home / "state.db"
+
+    @property
+    def blobs_dir(self) -> Path:
+        return self.home / "blobs"
+
+    @property
+    def browser_profile_dir(self) -> Path:
+        return self.home / "chrome-profile"
+
+
+@dataclass(frozen=True, slots=True)
+class AppConfig:
+    """Non-secret configuration plus optional in-memory LLM credential."""
+
+    paths: DataPaths
+    base_url: str = VERIFIED_BASE_URL
+    headless: bool = True
+    browser_channel: str = "chrome"
+    min_confidence: float = 0.75
+    max_submissions_per_run: int = 20
+    llm_api_key: SecretStr | None = None
+    llm_base_url: str | None = None
+    llm_model: str | None = None
+    llm_timeout_s: float = 120.0
+
+    @property
+    def policy(self) -> PolicySettings:
+        return PolicySettings(
+            min_confidence=self.min_confidence,
+            max_submissions_per_run=self.max_submissions_per_run,
+        )
+
+    def require_llm(self) -> tuple[str, str, str]:
+        """Return (api_key, base_url, model) or explain what is missing."""
+
+        missing: list[str] = []
+        api_key = self.llm_api_key.get_secret_value() if self.llm_api_key else ""
+        if not api_key:
+            missing.append("YT_HW_LLM_API_KEY")
+        if not self.llm_base_url:
+            missing.append("YT_HW_LLM_BASE_URL")
+        if not self.llm_model:
+            missing.append("YT_HW_LLM_MODEL")
+        if missing:
+            raise ConfigError(
+                "LLM 求解器尚未配置，请设置环境变量: "
+                + "、".join(missing)
+                + "；也可以改用 --solver manual --answers <答案单.json>"
+            )
+        assert self.llm_base_url is not None
+        assert self.llm_model is not None
+        return api_key, self.llm_base_url, self.llm_model
+
+
+def _env(env: Mapping[str, str], name: str) -> str | None:
+    value = env.get(name)
+    if value is None or not value.strip():
+        return None
+    return value.strip()
+
+
+def _parse_bool(value: str, name: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigError(f"{name} 必须是 true/false（或 1/0）")
+
+
+def _parse_float(value: str, name: str, *, low: float, high: float) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise ConfigError(f"{name} 必须是数字") from exc
+    if not low <= parsed <= high:
+        raise ConfigError(f"{name} 必须在 {low} 到 {high} 之间")
+    return parsed
+
+
+def _parse_int(value: str, name: str, *, low: int, high: int) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ConfigError(f"{name} 必须是整数") from exc
+    if not low <= parsed <= high:
+        raise ConfigError(f"{name} 必须在 {low} 到 {high} 之间")
+    return parsed
+
+
+def validate_base_url(value: str) -> str:
+    """Only claim support for the deployment that was actually verified."""
+
+    normalized = value.strip().rstrip("/")
+    parsed = urlsplit(normalized)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != VERIFIED_HOST
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise UnsupportedDeployment(
+            "当前版本仅适配并验证了 https://www.yuketang.cn；"
+            "学校私有部署或其他域名需要单独的 DeploymentAdapter，未验证前不会发送请求"
+        )
+    return VERIFIED_BASE_URL
+
+
+def load_config(
+    environ: Mapping[str, str] | None = None,
+    *,
+    home_override: Path | None = None,
+) -> AppConfig:
+    """Read configuration from environment variables with strict validation."""
+
+    env: Mapping[str, str] = os.environ if environ is None else environ
+    raw_home: Path | None
+    if home_override is not None:
+        raw_home = home_override
+    elif env_home := _env(env, "YT_HW_HOME"):
+        raw_home = Path(env_home)
+    else:
+        raw_home = None
+    if raw_home is None:
+        home = Path(user_data_dir("yt-hw", appauthor=False))
+    else:
+        home = raw_home.expanduser().resolve()
+    paths = DataPaths(home=home)
+
+    base_url = validate_base_url(_env(env, "YT_HW_BASE_URL") or VERIFIED_BASE_URL)
+    headless = True
+    if raw_headless := _env(env, "YT_HW_HEADLESS"):
+        headless = _parse_bool(raw_headless, "YT_HW_HEADLESS")
+    channel = _env(env, "YT_HW_BROWSER_CHANNEL") or "chrome"
+
+    min_confidence = 0.75
+    if raw_conf := _env(env, "YT_HW_MIN_CONFIDENCE"):
+        min_confidence = _parse_float(raw_conf, "YT_HW_MIN_CONFIDENCE", low=0.0, high=1.0)
+    max_submissions = 20
+    if raw_max := _env(env, "YT_HW_MAX_SUBMISSIONS"):
+        max_submissions = _parse_int(raw_max, "YT_HW_MAX_SUBMISSIONS", low=1, high=200)
+    timeout_s = 120.0
+    if raw_timeout := _env(env, "YT_HW_LLM_TIMEOUT"):
+        timeout_s = _parse_float(raw_timeout, "YT_HW_LLM_TIMEOUT", low=1.0, high=3600.0)
+
+    api_key_raw = _env(env, "YT_HW_LLM_API_KEY")
+    api_key = SecretStr(api_key_raw) if api_key_raw else None
+    return AppConfig(
+        paths=paths,
+        base_url=base_url,
+        headless=headless,
+        browser_channel=channel,
+        min_confidence=min_confidence,
+        max_submissions_per_run=max_submissions,
+        llm_api_key=api_key,
+        llm_base_url=_env(env, "YT_HW_LLM_BASE_URL"),
+        llm_model=_env(env, "YT_HW_LLM_MODEL"),
+        llm_timeout_s=timeout_s,
+    )

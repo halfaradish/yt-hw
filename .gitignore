@@ -1,0 +1,43 @@
+# Python / tool caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.import_linter_cache/
+.coverage
+.coverage.*
+htmlcov/
+.eggs/
+dist/
+build/
+
+# Local runtime data, credentials and browser state
+.env
+.env.*
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+chrome-profile/
+playwright-report/
+yt-hw/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.orig
+*.rej
+
+# Keys and local exports
+*.pem
+*.key
+secrets.*
+answer-sheet*.json
+manual-answers*.json

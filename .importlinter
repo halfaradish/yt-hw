@@ -1,0 +1,13 @@
+[importlinter]
+root_package = yt_hw
+include_external_packages = False
+
+[importlinter:contract:layers]
+name = Layered architecture
+type = layers
+layers =
+    yt_hw.interfaces
+    yt_hw.bootstrap
+    yt_hw.adapters
+    yt_hw.application
+    yt_hw.domain
