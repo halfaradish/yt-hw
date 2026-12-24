@@ -316,3 +316,17 @@ def test_invalid_entries_are_rejected(sheet: Mapping[str, object], needle: str) 
     assert needle in str(excinfo.value)
     assert isinstance(excinfo.value, ConfigError)
     assert isinstance(excinfo.value, ValueError)
+
+
+def test_explicit_null_confidence_is_preserved_for_the_low_confidence_gate() -> None:
+    sheet: Mapping[str, object] = {
+        "p-1": {"answers": ["A"], "confidence": None, "explanation": "not sure"}
+    }
+    solver: AnswerSolver = ManualSolver(sheet)
+
+    draft = solver.propose(_request("p-1"))
+
+    assert draft.status is ProposalStatus.READY
+    assert draft.answers == ["A"]
+    assert draft.confidence is None
+    assert draft.explanation == "not sure"

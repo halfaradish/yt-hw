@@ -14,7 +14,17 @@ runner = CliRunner()
 def test_help_lists_public_commands() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for command in ("login", "doctor", "courses", "use", "plan", "run", "sync", "report"):
+    for command in (
+        "login",
+        "doctor",
+        "courses",
+        "use",
+        "plan",
+        "run",
+        "sync",
+        "report",
+        "agent",
+    ):
         assert command in result.stdout
     assert "review" in result.stdout
     assert "不绕过" not in result.stdout  # help stays concise
@@ -47,6 +57,36 @@ def test_review_list_json_empty_in_isolated_home(
     result = runner.invoke(app, ["review", "list", "--json"])
     assert result.exit_code == 0, result.stdout
     assert json.loads(result.stdout) == []
+
+
+def test_agent_list_json_empty_in_isolated_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("YT_HW_HOME", str(tmp_path / "home"))
+    result = runner.invoke(app, ["agent", "list", "--json"])
+    assert result.exit_code == 0, result.stdout
+    assert json.loads(result.stdout) == []
+    agent_help = runner.invoke(app, ["agent", "--help"])
+    assert agent_help.exit_code == 0
+    for command in ("next", "list", "submit"):
+        assert command in agent_help.stdout
+
+
+def test_agent_submit_unknown_task_is_clean_json_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("YT_HW_HOME", str(tmp_path / "home"))
+    answer = '{"schema_version": 1, "task_id": "missing", "answers": [], "refusals": []}'
+    result = runner.invoke(
+        app,
+        ["agent", "submit", "a" * 32, "--json"],
+        input=answer,
+    )
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert payload["error"]["type"] == "AgentHandoffError"
+    assert "找不到 agent 任务" in payload["error"]["message"]
 
 
 def test_run_without_llm_config_fails_cleanly_before_browser(

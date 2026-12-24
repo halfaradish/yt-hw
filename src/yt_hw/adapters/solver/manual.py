@@ -29,7 +29,10 @@ class _SheetEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     answers: list[StrictStr] = Field(min_length=1)
-    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    # Omitted confidence keeps the historic manual-sheet default of 1.0. An
+    # explicit null is different: it preserves "unknown" for agent handoff so
+    # policy treats the entry as low confidence instead of auto-submitting it.
+    confidence: float | None = Field(default=1.0, ge=0.0, le=1.0)
     explanation: StrictStr = "manual"
 
 
@@ -136,6 +139,8 @@ class ManualSolver:
 
     The short list form may also be used inside the ``answers`` wrapper. Answers are
     returned exactly as written; type-specific validation belongs to the application.
+    Omitting ``confidence`` defaults to 1.0 for a hand-written sheet; explicitly setting
+    it to ``null`` preserves an unknown confidence and triggers the low-confidence gate.
     """
 
     def __init__(self, sheet: str | Path | Mapping[str, object]) -> None:

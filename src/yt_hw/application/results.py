@@ -6,6 +6,7 @@ from datetime import datetime
 
 from pydantic import Field
 
+from yt_hw.domain.model.agent_task import AgentTask
 from yt_hw.domain.model.attempt import AttemptRecord
 from yt_hw.domain.model.common import DomainModel
 from yt_hw.domain.model.course import CourseSummary
@@ -116,3 +117,23 @@ class DoctorReport(DomainModel):
     selected_course: CourseSummary | None = None
     pending_confirmations: int = 0
     unresolved_attempts: int = 0
+
+
+class AgentTaskView(DomainModel):
+    """A task packet plus the local paths an agent or human needs."""
+
+    task: AgentTask
+    directory: str
+    prompt_path: str
+    answer_path: str
+    manual_answers_path: str
+    reused: bool = False
+
+
+class AgentSubmitResult(DomainModel):
+    """Validated agent answers turned into proposals; never a submission."""
+
+    task: AgentTask
+    proposals: tuple[AnswerProposal, ...] = ()
+    directory: str
+    manual_answers_path: str

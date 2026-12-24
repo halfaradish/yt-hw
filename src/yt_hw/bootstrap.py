@@ -11,11 +11,12 @@ from pydantic import ValidationError
 from yt_hw.adapters.font import OutlineFontDecoder
 from yt_hw.adapters.http import HttpxDownloader
 from yt_hw.adapters.solver import ManualSolver, OpenAICompatibleSolver
-from yt_hw.adapters.storage import FileBlobStore, SqliteStateStore
+from yt_hw.adapters.storage import FileAgentTaskStore, FileBlobStore, SqliteStateStore
 from yt_hw.adapters.system import SystemClock, SystemSleeper
 from yt_hw.adapters.yuketang import BrowserSession, YuketangClient
 from yt_hw.application.ports.solver import AnswerSolver
 from yt_hw.application.results import DoctorReport
+from yt_hw.application.usecases.agent_handoff import AgentHandoffService
 from yt_hw.application.usecases.course import (
     SETTING_SELECTED_COURSE,
     CourseService,
@@ -47,7 +48,13 @@ def build_context(config: AppConfig | None = None) -> AppContext:
         os.chmod(paths.home, 0o700)
     blobs = FileBlobStore(paths.blobs_dir)
     store = SqliteStateStore(paths.database_path)
-    return AppContext(config=resolved, blob_store=blobs, store=store)
+    task_store = FileAgentTaskStore(paths.agent_tasks_dir)
+    return AppContext(
+        config=resolved,
+        blob_store=blobs,
+        store=store,
+        agent_task_store=task_store,
+    )
 
 
 class AppContext:
@@ -59,10 +66,12 @@ class AppContext:
         config: AppConfig,
         blob_store: FileBlobStore,
         store: SqliteStateStore,
+        agent_task_store: FileAgentTaskStore,
     ) -> None:
         self.config = config
         self.blob_store = blob_store
         self.store = store
+        self.agent_task_store = agent_task_store
         self.clock = SystemClock()
         self.sleeper = SystemSleeper()
         self._decoder = OutlineFontDecoder()
@@ -153,6 +162,14 @@ class AppContext:
 
     def report_service(self) -> ReportService:
         return ReportService(self.store, self.clock)
+
+    def agent_service(self) -> AgentHandoffService:
+        return AgentHandoffService(
+            self.store,
+            self.blob_store,
+            self.agent_task_store,
+            self.clock,
+        )
 
     def build_solver(
         self,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import traceback
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -14,6 +15,8 @@ from pydantic import BaseModel
 
 from yt_hw import __version__
 from yt_hw.application.results import (
+    AgentSubmitResult,
+    AgentTaskView,
     DoctorReport,
     IngestResult,
     ReconcileReport,
@@ -32,10 +35,12 @@ from yt_hw.domain.errors import (
     SessionUnavailable,
     YtHwError,
 )
+from yt_hw.domain.model.agent_task import AgentTaskStatus
 from yt_hw.domain.model.course import CourseSummary, PlanReport
 from yt_hw.domain.model.enums import (
     OutcomeClassification,
     ProblemStateStatus,
+    ProposalStatus,
     RunMode,
 )
 from yt_hw.domain.model.proposal import AnswerProposal
@@ -52,6 +57,11 @@ app = typer.Typer(
 )
 review_app = typer.Typer(help="人工复核提案（批准只记录确认，不会立即提交）", no_args_is_help=True)
 app.add_typer(review_app, name="review")
+agent_app = typer.Typer(
+    help="外部 agent 任务交接：导出题目、导入答案；只生成提案，不提交",
+    no_args_is_help=True,
+)
+app.add_typer(agent_app, name="agent")
 
 
 def _version_callback(value: bool) -> None:
@@ -203,6 +213,54 @@ def _render_proposal(proposal: AnswerProposal) -> None:
         typer.echo("  校验：" + "；".join(proposal.validation_issues))
     if proposal.explanation:
         typer.echo(f"  说明：{proposal.explanation[:300]}")
+
+
+def _agent_status_label(status: AgentTaskStatus) -> str:
+    return {
+        AgentTaskStatus.OPEN: "待作答",
+        AgentTaskStatus.SUBMITTED: "已导入",
+        AgentTaskStatus.EXPIRED: "已失效",
+    }[status]
+
+
+def _render_agent_task(view: AgentTaskView) -> None:
+    task = view.task
+    typer.echo(
+        f"\n- {task.task_id}｜{_agent_status_label(task.status)}｜{task.title}｜"
+        f"{len(task.problems)} 题｜leaf={task.leaf_id}"
+    )
+    if task.status is AgentTaskStatus.OPEN:
+        typer.echo(f"  任务目录：{view.directory}")
+        typer.echo(f"  给 agent：{view.prompt_path}")
+        typer.echo(f"  答案写入：{view.answer_path}")
+        typer.echo(f"  有效期至：{task.expires_at.isoformat()}")
+        typer.echo(f'  导入：yt-hw agent submit {task.task_id} --file "{view.answer_path}"')
+    elif task.status is AgentTaskStatus.SUBMITTED:
+        submitted = task.submitted_at.isoformat() if task.submitted_at else "未知时间"
+        typer.echo(
+            f"  已导入 {len(task.proposal_ids)} 个提案｜{submitted}｜agent={task.agent_name}"
+        )
+        typer.echo(f"  标准化答案单：{view.manual_answers_path}")
+    else:
+        typer.echo(f"  失效原因：{task.expired_reason or '题目或状态已变化'}")
+
+
+def _render_agent_submit(result: AgentSubmitResult) -> None:
+    answered = sum(1 for item in result.proposals if item.status is ProposalStatus.READY)
+    refused = len(result.proposals) - answered
+    typer.echo(
+        f"已导入 {len(result.proposals)} 个提案（作答 {answered}，拒答 {refused}）；"
+        "尚未提交任何内容。"
+    )
+    for proposal in result.proposals:
+        _render_proposal(proposal)
+    typer.echo(f"\n任务目录：{result.directory}")
+    typer.echo(f"标准化人工答案单：{result.manual_answers_path}")
+    typer.echo("下一步只预览、不提交：")
+    typer.echo(
+        f'  yt-hw run --mode dry-run --solver manual --answers "{result.manual_answers_path}"'
+    )
+    typer.echo("确认后再运行去掉 --mode dry-run 的同一命令；最后机会仍需 yt-hw review approve。")
 
 
 def _render_review_item(item: ReviewItem) -> None:
@@ -578,6 +636,112 @@ def review_edit(
         else:
             _render_proposal(edited)
             typer.echo("新提案已保存；如需在最后机会提交，请再运行 review approve <新提案ID>。")
+        return 0
+
+    _execute(json_mode, action)
+
+
+@agent_app.command("next")
+def agent_next(
+    leaf: list[str] | None = typer.Option(None, "--leaf", help="只处理指定 leaf id，可重复"),
+    expires_hours: int = typer.Option(
+        24,
+        "--expires-hours",
+        min=1,
+        max=168,
+        help="任务有效期（小时，1–168）",
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """读取当前客观待办，导出待答题面给外部 agent（只读网络，不提交）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            course = ctx.course_service().get_selected_course()
+            views = ctx.agent_service().prepare(
+                course,
+                ctx.open_gateway(),
+                leaf,
+                ttl_hours=expires_hours,
+            )
+        if json_mode:
+            _echo_json(views)
+        elif not views:
+            typer.echo("没有可导出的全客观待答题；请确认已 use 选课且作业仍待作答。")
+            return 0
+        else:
+            typer.echo(f"已准备 {len(views)} 个 agent 任务（均未提交）：")
+            for view in views:
+                _render_agent_task(view)
+            typer.echo(
+                "\n也可以在 agent 中运行 `yt-hw agent next --json` 拉取任务；"
+                "它只读取题目并生成本地任务包，绝不提交任何东西。"
+            )
+        return 0
+
+    _execute(json_mode, action)
+
+
+@agent_app.command("list")
+def agent_list(
+    limit: int = typer.Option(30, "--limit", min=1, max=500, help="最多显示多少个任务"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """查看本机导出的 agent 任务（不联网）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            views = ctx.agent_service().list_tasks(limit=limit)
+        if json_mode:
+            _echo_json(views)
+        elif not views:
+            typer.echo("暂无 agent 任务。先运行 yt-hw agent next。")
+        else:
+            for view in views:
+                _render_agent_task(view)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@agent_app.command("submit")
+def agent_submit(
+    task_id: str = typer.Argument(..., help="agent next 生成的任务 ID"),
+    file: Path | None = typer.Option(
+        None,
+        "--file",
+        "-f",
+        help="agent 写出的 answer.json；省略时从标准输入读取",
+    ),
+    agent_name: str | None = typer.Option(
+        None,
+        "--agent-name",
+        help="记录在提案中的 agent 名称（如 opencode、workbuddy）",
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """校验 agent 的 answer.json 并生成提案；绝不发送提交。"""
+
+    def action() -> int:
+        if file is None:
+            raw_text = sys.stdin.read()
+            if not raw_text.strip():
+                raise ConfigError("没有从标准输入读到 answer JSON；请用 --file 或通过管道传入")
+        else:
+            try:
+                raw_text = file.read_text(encoding="utf-8-sig")
+            except OSError as exc:
+                raise ConfigError(f"无法读取答案文件 {file}: {exc}") from exc
+        with build_context(load_config()) as ctx:
+            result = ctx.agent_service().submit(
+                task_id,
+                raw_text,
+                agent_name=agent_name,
+            )
+        if json_mode:
+            _echo_json(result)
+        else:
+            _render_agent_submit(result)
         return 0
 
     _execute(json_mode, action)
