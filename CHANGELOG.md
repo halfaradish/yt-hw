@@ -17,12 +17,3 @@ All notable changes to this project are documented here. The format follows
   versioned untrusted-data prompt.
 - Read-only `sync` reconciliation and an append-only attempt/outcome ledger.
 - `--json` output on every command and stable exit codes for held/unknown states.
-- Phase 0 generic agent handoff for solvers without an API key: `agent next`
-  exports a self-contained objective-task packet (sanitized `task.json`, prompt,
-  answer template and local images), `agent submit` strictly validates the
-  untrusted `answer.json` and only stores proposals, `agent list` inspects local
-  tasks, and tasks expire when the problem set or fingerprints change or when the
-  task's bounded TTL (`--expires-hours`, default 24 h) passes.
-- Missing agent confidence is preserved as unknown (low-confidence gate) instead
-  of defaulting to 1.0; hand-written manual sheets keep their old omission default
-  while explicit `null` now also means unknown.

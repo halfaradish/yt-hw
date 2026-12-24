@@ -48,9 +48,6 @@ login (headed, human QR)
   -> ingest (GET only)                  作业原文 / 字体 / 图片 -> blobs
                                         -> 解码后的 Problem + ProblemSnapshot -> SQLite
   -> propose                            求解器 -> 本地格式校验 -> AnswerProposal
-  -> agent next (GET only + local files) 待答客观题 -> agent-tasks/<task-id>/task.json
-  -> external agent                     读取题目与图片，写不可信 answer.json（不接触 Cookie）
-  -> agent submit                       校验结构/覆盖/格式/指纹 -> 只生成 AnswerProposal
   -> review                             查看、编辑、对精确答案 approve
   -> run
        reconcile unresolved (GET)      有未决 -> 立即退出 3，不发新 POST
@@ -166,39 +163,6 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
 列表；判断 `true`/`false`；填空按空位数量逐空非空。规范化后的答案才参与哈希、确认与
 提交载荷构造。
 
-### 6.1 外部 Agent 交接（无模型端点/API key）
-
-外部 agent（如 opencode、WorkBuddy 或 DSH）通常只提供本机文件或终端能力，没有稳定的
-OpenAI-compatible 端点，也没有 yt-hw 可用的 key。因此它不实现为逐题同步的 `AnswerSolver`，
-而是一条独立的**批级任务通道**：
-
-```text
-agent next  ->  agent-tasks/<task-id>/   ->  agent 写 answer.json  ->  agent submit
-(GET + 校验)      task.json/prompt.md/        (任意 free agent)          (只写提案)
-                  images/answer.template.json
-```
-
-- `AgentHandoffService` 只导出当前 `eligible_assignments` 中
-  `OPEN` 的客观题，绑定 `leaf_id + exercise_id + 每题 fingerprint` 与
-  `created_at/expires_at`（默认 24 小时，`--expires-hours` 可设 1–168 小时）。任务文件只含题面、
-  选项、空位、题号、分值、本地图片路径，不含平台 URL、Cookie、`state.db` 或 key。
-- 尚未导入、未过期且题目未变化时，`agent next` 复用同一个 `task-id`；题目内容、作业版本、
-  `OPEN` 题目集合变化或超过有效期后，旧任务变为 `expired`，旧回执被拒绝。任务只能导入一次。
-- `answer.json` 是不可信输入：严格 JSON/Pydantic 结构，`task_id` 必须匹配，每道题在
-  `answers` 或 `refusals` 中恰好出现一次；`answers` 用当前完整的 `Problem` 重新做题型/
-  选项/空位校验。未知 ID、重复、遗漏、非法答案、空拒答原因都整体拒绝，不留下半份提案。
-- 只有全部校验通过后才经 `materialize_proposal` 落 `AnswerProposal`
-  （`solver.kind=agent`、`prompt_version=agent-handoff-v1`、evidence 绑定 task 与答案摘要）；
-  `refusals` 生成 REFUSED 提案。这条路径没有任何 POST 调用，也不会创建 Attempt。
-- 缺失的 `confidence` 保留为 `None`（不是 1.0），`decide_policy` 因而视为低置信度并
-  `held`。`agent submit` 同时写 `manual_answers.json`，其中显式 `null` 会被
-  `ManualSolver` 保留为未知置信度；手写答案单中**省略** `confidence` 的旧默认仍是 1.0。
-  之后 `run --solver manual --answers <manual_answers.json>` 复用原来的全部分析、确认、
-  `prepared → POST → GET` 与未决阻断流程。
-- 任务存放在 `YT_HW_HOME/agent-tasks/`，和状态、图像一样属于本地敏感数据，不进仓库。
-  任务包不是安全沙箱：有 shell/文件权限的 coding agent 仍可读取本机其他文件；prompt
-  明确要求它只读任务目录，产品不承诺隔离其进程权限。
-
 ## 7. 持久化与报告
 
 - `AttemptRecord.payload_json` 保存 `{"problem_id", "answers"}` 的规范化答案与
@@ -217,8 +181,5 @@ agent next  ->  agent-tasks/<task-id>/   ->  agent 写 answer.json  ->  agent su
   以明确错误或停止响应呈现，不会静默提交。
 - 一轮 `run` 对每个未答对问题最多一次 POST；答错但还有机会时，重新运行 `run` 会读取
   官方逐空反馈重新求解（LLM 可据此改正），这是有意提供的重试节奏。
-- Phase 0 不自动安装或调用 opencode/WorkBuddy；它只提供任务包/回执协议。agent 的调用
-  要么由用户发起，要么由能运行终端命令的 agent 主动执行 `yt-hw agent next --json`。
-  provider 特定的 headless driver 与无人值守调度留到后续阶段，且需要先实际验证。
 - 不保存或上传浏览器 cookie 到任何第三方；LLM 调用只发送当前题目的题面、选项、图片和
   已有反馈，不发送 cookie。是否允许题目内容离开本机取决于使用者对所选 LLM 服务的判断。

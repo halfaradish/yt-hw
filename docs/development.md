@@ -41,17 +41,16 @@ src/yt_hw/
     model/                 Pydantic v2 冻结值对象
     rules/                 answer_format / policy / outcome / fingerprint
   application/
-    ports/                 BlobStore / StateStore / AgentTaskStore / YuketangGateway / AnswerSolver / Clock / Sleeper
-    usecases/              course / planning / ingest / propose / agent_handoff / review / submit / reconcile / run / report
+    ports/                 BlobStore / StateStore / YuketangGateway / AnswerSolver / Clock / Sleeper
+    usecases/              course / planning / ingest / propose / review / submit / reconcile / run / report
     results.py             CLI/JSON 边界 DTO
   adapters/
     font/                  Noto 轮廓索引 + 密文字体解码
     yuketang/              BrowserSession、HTML/JSON normalize、payload、YuketangClient
-    storage/               FileBlobStore、SqliteStateStore、FileAgentTaskStore、迁移与触发器
+    storage/               FileBlobStore、SqliteStateStore、迁移与触发器
     solver/                ManualSolver、OpenAICompatibleSolver
     system/ http.py        时钟/睡眠、公开资源下载
   prompts/solve_v1.md       LLM 系统提示（版本化）
-  prompts/agent_solve_v1.md 外部 agent 任务提示（版本化，不可信数据声明）
   bootstrap.py             组合根（唯一连接各层的地方）
   interfaces/cli/main.py   Typer CLI
 tests/
@@ -95,8 +94,6 @@ uv run python scripts/build_outline_index.py --font .\NotoSansSC[wght].ttf
 - `state.db`（SQLite，WAL 文件也在）：状态、提案、确认、尝试、结果、events
 - `blobs/`：内容寻址的作业原文、字体、图片与提交响应
 - `chrome-profile/`：专用浏览器 profile（含登录 Cookie）
-- `agent-tasks/<task-id>/`：外部 agent 的 `task.json`、`prompt.md`、
-  `answer.template.json`、图片副本、导入后的 `manual_answers.json`（含题目与答案）
 
 这些都属于个人敏感数据，`.gitignore` 只做最低限度防误提交；发布前务必检查
 `git status`，不要 `git add -f` 任何本地数据。

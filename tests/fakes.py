@@ -350,11 +350,6 @@ class FakeClock:
         self._now = self._now + timedelta(seconds=1)
         return self._now
 
-    def advance(self, delta: timedelta) -> None:
-        """Move the fake clock forward for time-bound task tests."""
-
-        self._now = self._now + delta
-
 
 class FakeSleeper:
     def __init__(self) -> None:

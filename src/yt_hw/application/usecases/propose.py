@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from uuid import uuid4
 
 from yt_hw.application.ports.clock import Clock
@@ -17,7 +16,6 @@ from yt_hw.domain.model.proposal import (
     PolicySettings,
     ProposalDraft,
     SolveRequest,
-    SolverInfo,
 )
 from yt_hw.domain.model.snapshot import ProblemSnapshot
 from yt_hw.domain.rules.answer_format import (
@@ -75,13 +73,7 @@ class ProposeService:
                 ),
             )
         )
-        proposal = materialize_proposal(
-            problem=problem,
-            snapshot=snapshot,
-            draft=draft,
-            solver=self._solver.info,
-            now=self._clock.now(),
-        )
+        proposal = self._materialize(problem, snapshot, draft)
         self._store.save_proposal(proposal)
         return proposal
 
@@ -108,53 +100,44 @@ class ProposeService:
             return None
         return latest
 
+    def _materialize(
+        self,
+        problem: Problem,
+        snapshot: ProblemSnapshot,
+        draft: ProposalDraft,
+    ) -> AnswerProposal:
+        status = draft.status
+        answers = list(draft.answers) if draft.answers is not None else None
+        issues: list[str] = []
+        failure_reason = draft.failure_reason
 
-def materialize_proposal(
-    *,
-    problem: Problem,
-    snapshot: ProblemSnapshot,
-    draft: ProposalDraft,
-    solver: SolverInfo,
-    now: datetime,
-) -> AnswerProposal:
-    """Validate one untrusted draft against local rules and freeze a proposal.
-
-    The caller owns persistence. Agent-handoff entries use this same boundary so
-    that externally supplied answers get identical normalization and provenance.
-    """
-
-    status = draft.status
-    answers = list(draft.answers) if draft.answers is not None else None
-    issues: list[str] = []
-    failure_reason = draft.failure_reason
-
-    if status is ProposalStatus.READY:
-        check = check_answer_format(problem, answers)
-        if check.ok:
-            answers = check.normalized
+        if status is ProposalStatus.READY:
+            check = check_answer_format(problem, answers)
+            if check.ok:
+                answers = check.normalized
+            else:
+                status = ProposalStatus.FAILED
+                issues = check.issues
+                failure_reason = failure_reason or "；".join(check.issues)
+        elif status is ProposalStatus.REFUSED:
+            failure_reason = failure_reason or "求解器拒绝作答"
         else:
-            status = ProposalStatus.FAILED
-            issues = check.issues
-            failure_reason = failure_reason or "；".join(check.issues)
-    elif status is ProposalStatus.REFUSED:
-        failure_reason = failure_reason or "求解器拒绝作答"
-    else:
-        failure_reason = failure_reason or "求解器失败"
+            failure_reason = failure_reason or "求解器失败"
 
-    return AnswerProposal(
-        id=str(uuid4()),
-        problem_id=problem.problem_id,
-        snapshot_id=snapshot.id,
-        status=status,
-        answers=answers,
-        confidence=draft.confidence,
-        explanation=draft.explanation,
-        failure_reason=failure_reason,
-        validation_issues=issues,
-        solver=solver,
-        evidence_refs=list(draft.evidence_refs),
-        created_at=now,
-    )
+        return AnswerProposal(
+            id=str(uuid4()),
+            problem_id=problem.problem_id,
+            snapshot_id=snapshot.id,
+            status=status,
+            answers=answers,
+            confidence=draft.confidence,
+            explanation=draft.explanation,
+            failure_reason=failure_reason,
+            validation_issues=issues,
+            solver=self._solver.info,
+            evidence_refs=list(draft.evidence_refs),
+            created_at=self._clock.now(),
+        )
 
 
 def build_review_item(

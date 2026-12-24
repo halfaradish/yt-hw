@@ -85,7 +85,3 @@ class SubmissionUncertain(YtHwError):
 
 class FontDecodeError(YtHwError):
     """The dynamic font could not be decoded reliably."""
-
-
-class AgentHandoffError(YtHwError):
-    """An external-agent task or answer document is invalid or stale."""

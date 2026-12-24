@@ -23,7 +23,6 @@ build/
 *.sqlite3
 *.log
 chrome-profile/
-agent-tasks/
 playwright-report/
 yt-hw/
 

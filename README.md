@@ -7,7 +7,7 @@
 讨论或考试。v0.1 默认 `auto`，即逐题自动提交——但拿到作答机会之前有几道**不会绕过的硬闸门**：
 
 - 每次提交前重新 GET 题目、评阅次数与状态，不用旧缓存放行；
-- 求助 LLM、人工答案单或外部 agent 得到的只是“提案”，答案先做本地格式校验与策略判定；
+- 求助 LLM 或人工答案单得到的只是“提案”，答案先做本地格式校验与策略判定；
 - 只剩最后一次机会时暂停，必须由人查看并确认**那一份精确答案**；
 - 低置信度、拒答、非法答案、未知状态、含主观题的作业一律不自动提交；
 - POST 前先把意图写入 SQLite；超时或 5xx 后记为未知，绝不自动重发，必须只读 `sync` 对账；
@@ -43,7 +43,7 @@ uv run yt-hw use 900001
 # 3. 只读查看待办作业、题型、作答次数与状态
 uv run yt-hw plan
 
-# 4. 配好求解器（LLM、人工答案单，或下面的外部 agent 交接）后先预览，再自动运行
+# 4. 配好求解器（二选一）后先预览，再自动运行
 #    A. 自带 OpenAI-compatible 模型
 $env:YT_HW_LLM_API_KEY  = "..."
 $env:YT_HW_LLM_BASE_URL = "https://your-openai-compatible-endpoint/v1"
@@ -84,60 +84,12 @@ uv run yt-hw run                      # 默认 --mode auto：过闸门的题自�
 也可以直接 `{"700001": ["true"]}`，或把值写成
 `{"answers": ["true"], "confidence": 0.99, "explanation": "..."}`。多选写排序前的合法选项
 数组（本地会规范化）；填空按空位顺序一个字符串。没有条目的题返回 `refused`，不会提交。
-手写答案单省略 `confidence` 仍默认 1.0；显式写 `null` 代表置信度缺失，会触发低置信度闸门。
+`confidence` 缺省为 1.0；低于阈值仍需人工确认。
 
 ```powershell
 uv run yt-hw propose --solver manual --answers .\answers.json
 uv run yt-hw run --solver manual --answers .\answers.json --mode dry-run
 ```
-
-### 用外部 Agent 答题（无需 API key）
-
-如果你用的是 opencode、WorkBuddy、DSH 或其他能读写本地文件的 agent，不需要模型端点或
-`YT_HW_LLM_*` 配置。`yt-hw` 把当前全客观待答题导出成一个本地任务包，agent 只负责按提示
-作答，结果仍要经过所有本地校验和提交闸门。
-
-```powershell
-# 1. 只读拉取待办并生成任务包（不提交）；也支持 --leaf 限定作业
-uv run yt-hw agent next
-#    可选 --expires-hours N 设置有效期（默认 24 小时，1–168）
-
-# 2. 让 agent 阅读任务目录里的 prompt.md / task.json / images，
-#    把答案写到同一目录的 answer.json。已支持终端的 agent 也可以直接运行
-#    `yt-hw agent next --json` 自己取任务。
-
-# 3. 校验 answer.json 并生成提案（不提交）
-uv run yt-hw agent submit <task-id> --file <任务目录>\answer.json --agent-name opencode
-
-# 4. 按提示用标准化答案单走原有 manual 路径：先预览，再提交
-uv run yt-hw run --mode dry-run --solver manual --answers <任务目录>\manual_answers.json
-uv run yt-hw run --solver manual --answers <任务目录>\manual_answers.json
-```
-
-任务目录位于 `YT_HW_HOME\agent-tasks\<task-id>\`，包含：
-
-- `task.json`：题目 ID、题型、题干、选项、空位、图片引用和题目指纹；
-- `prompt.md`：给 agent 的说明与严格输出格式；
-- `answer.template.json`：答案文件空模板；
-- `images/`：本地图片副本（不把原始 URL 写进任务包）。
-
-`answer.json` 顶层只能是 `schema_version`（当前为 1）、`task_id`、`answers`、`refusals`。
-每道题必须在 `answers` 或 `refusals` 中**恰好出现一次**；答案会按题型做本地格式校验。
-`answers[].confidence` 可省略——省略按低置信度处理，不会自动提交，不会像手写答案单那样
-默认 1.0。`refusals` 里的题会生成 refused 提案，不进入提交。
-
-- `yt-hw agent list` 查看本机任务（`open` 待作答、`submitted` 已导入、`expired` 已失效）。
-- 每个任务带 `created_at`/`expires_at`（默认 24 小时，可用 `agent next --expires-hours`
-  在 1–168 小时内调整）；过期后的 `answer.json` 会被拒绝，需要重新 `agent next`。
-- 任务尚未导入且题目未变化时，重复 `agent next` 会复用同一个 `task-id`；题目内容、作业版本
-  或待答题目集变化后，旧任务自动失效，旧 `answer.json` 会被拒绝并提示重新 `agent next`。
-  已导入或已失效的任务不会被复用，`agent next` 会新建任务。
-- 一个任务只能导入一次；重复导入被拒绝。`agent submit` 只写提案，任何情况下都不调用
-  POST。之后 `run --solver manual` 才按现有策略提交；最后机会/低置信度仍需 `review` 确认。
-  如果低置信度条目的 `confidence` 为 `null`，`manual` 路径也会保持未知置信度并 `held`。
-- 任务包和回执包含题目与答案，是本地敏感数据，只留在 `YT_HW_HOME`，不要进仓库。任务包
-  不包含 Cookie、`state.db` 或 API key；但 coding agent 通常能读取本机文件，**不是安全
-  沙箱**。请只把你信任的 agent 用在任务目录上，并在其后检查它是否改动了无关文件。
 
 ### 人工复核与最后机会
 
@@ -172,8 +124,6 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 
 - 不处理主观题、未知题型、签到、讨论、考试，也不会把含主观题的作业“拆一半”交。
 - 不做 DOM 自动点击、滑块/验证码识别或绕过；遇到人机验证会退出并交给你在可见窗口处理。
-- 不自动安装或调用 opencode、WorkBuddy 等外部 agent；通用能力是本地文件协议（`agent next`
-  / `agent submit`），由你或可执行终端的 agent 发起。
 - 不管理多账号、多课程并行、云同步、代理池；v0.1 不提供常驻定时器或图形界面。
 - 不硬编码任何真实课堂、学校、SKU、账号、答案或 Cookie；也不带任何预置 API key。
 - 只允许 `https://www.yuketang.cn`；其他学校私有部署或域名会在发请求前报
@@ -204,7 +154,6 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 - `state.db`（加 WAL 文件）：课程配置、题目快照、提案、确认、提交尝试、结果、审计事件；
 - `blobs/`：作业响应原文、动态字体、题目图片、提交响应；
 - `chrome-profile/`：专用浏览器登录态（含 Cookie）。
-- `agent-tasks/`：外部 agent 任务包、图片、回执与标准化答案单（含题目和答案）。
 
 这些包含登录凭据、题目、答案与作答历史，**都是敏感数据，不要提交或分享**。
 LLM 求解器只把当前题目的题面、选项、图片和此前反馈发给使用者配置的 endpoint，不发送
@@ -231,7 +180,6 @@ Cookie。若题目包含图片且无 blob 可读，LLM 求解器直接失败而�
 - [开发、测试与扩展](docs/development.md)
 - [ADR：本地有界 CLI](docs/adr/0001-local-bounded-cli.md)
 - [ADR：提交前重新 GET 与轮廓解码](docs/adr/0002-fresh-get-and-outline-decoding.md)
-- [ADR：外部 Agent 本地任务包交接](docs/adr/0003-external-agent-handoff.md)
 - [CHANGELOG](CHANGELOG.md)
 
 ## 许可证

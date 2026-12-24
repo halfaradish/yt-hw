@@ -36,10 +36,6 @@ class DataPaths:
     def browser_profile_dir(self) -> Path:
         return self.home / "chrome-profile"
 
-    @property
-    def agent_tasks_dir(self) -> Path:
-        return self.home / "agent-tasks"
-
 
 @dataclass(frozen=True, slots=True)
 class AppConfig:
