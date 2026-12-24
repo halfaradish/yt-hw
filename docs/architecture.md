@@ -199,6 +199,12 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   `references/cli-contract.md`。skill 声明题干/图片为不可信数据，要求 Agent 不读取
   profile、`state.db`、环境变量或直接访问平台接口；但 Agent 在本机权限下运行，
   skill 本身不是安全沙箱。
+- skill 随发行物分发：sdist 包含 `skills/`，wheel 通过 Hatch `force-include` 把同一
+  份文件打进 `yt_hw/skills/yt-hw-homework/`。adapter `skill_bundle` 优先读安装包内
+  副本（源码/可编辑安装回退仓库 `skills/`）。CLI 的 `skill path` 返回该目录，
+  `skill export <skills-dir>` 只复制到 `<skills-dir>/yt-hw-homework/`、拒绝覆盖已有
+  目录、不联网也不修改 Agent 配置。这样 wheel/pip/uv tool 安装的用户与源码用户都能
+  取得完全相同的 skill，而不要求 Agent 依赖仓库内 `uv run`。
 
 ## 7. 持久化与报告
 

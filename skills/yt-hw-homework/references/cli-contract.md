@@ -4,6 +4,19 @@
 `--json` 并解析 JSON**。成功时 stdout 是单个 JSON 值；配置/文件错误时为
 `{"ok": false, "error": {"type": "...", "message": "..."}}`。
 
+## 0. 命令入口与随包 skill
+
+- Agent 在任意工作目录调用裸 `yt-hw ...`，前提是用户已把 console script 装进 PATH
+  （例如 `uv tool install "git+https://github.com/halfaradish/yt-hw.git"` 后
+  `uv tool update-shell`，或 `pipx install ...` / `pipx ensurepath`）。仓库内开发的
+  `uv run yt-hw ...` 不是这个 skill 的默认入口；找不到 `yt-hw` 时停下让用户安装。
+- skill 随 wheel 与 sdist 安装。`yt-hw skill path --json` 返回内置 skill 目录：
+  `{"path": "<绝对路径>"}`；`yt-hw skill export <skills-dir> --json` 把内置 skill 复制到
+  `<skills-dir>/yt-hw-homework/`（包含 `SKILL.md` 与 `references/cli-contract.md`），返回
+  `{"path": "<导出目录绝对路径>"}`。目标目录不存在时会创建；`yt-hw-homework/` 已存在时
+  拒绝覆盖，退出码 1，`error.type` 为 `SkillBundleError`。这两个命令不联网，也不会修改
+  Agent 配置；导出后需在新会话加载。
+
 ## 1. `yt-hw questions --json`
 
 ```powershell

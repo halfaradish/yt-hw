@@ -26,6 +26,7 @@ def test_help_lists_public_commands() -> None:
         "run",
         "sync",
         "report",
+        "skill",
     ):
         assert command in result.stdout
     assert "review" in result.stdout

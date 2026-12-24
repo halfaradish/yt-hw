@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format follows
 - `skills/yt-hw-homework/SKILL.md` and its CLI contract reference: a portable
   Agent Skills workflow for OpenCode / DSH-style agent windows, with no task
   store, vendor driver or provider-specific API.
+- The Agent skill is bundled in wheels as well as sdists, and can be located
+  or exported offline with `yt-hw skill path` and
+  `yt-hw skill export <skills-dir>` (existing targets are never overwritten).
 
 ### Fixed
 
@@ -36,3 +39,6 @@ All notable changes to this project are documented here. The format follows
   `proposal_status`, `failure_reason` and `validation_issues`, and the run
   summary reports skipped/unsubmitted counts so an `exit 0` cannot hide
   unsent questions.
+- README install instructions now point at the real GitHub repository and
+  show how to put the `yt-hw` console script on PATH with `uv tool install`
+  or `pipx`, matching the bare `yt-hw` calls used by the Agent skill.

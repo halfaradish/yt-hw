@@ -13,6 +13,7 @@ import typer
 from pydantic import BaseModel
 
 from yt_hw import __version__
+from yt_hw.adapters.skill_bundle import bundled_skill_dir, export_bundled_skill
 from yt_hw.application.results import (
     DoctorReport,
     IngestResult,
@@ -53,6 +54,8 @@ app = typer.Typer(
 )
 review_app = typer.Typer(help="人工复核提案（批准只记录确认，不会立即提交）", no_args_is_help=True)
 app.add_typer(review_app, name="review")
+skill_app = typer.Typer(help="查看或导出随安装包分发的 Agent skill（不联网）", no_args_is_help=True)
+app.add_typer(skill_app, name="skill")
 
 
 def _version_callback(value: bool) -> None:
@@ -700,6 +703,42 @@ def report(
             _echo_json(data)
         else:
             _render_report(data)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@skill_app.command("path")
+def skill_path(json_mode: bool = typer.Option(False, "--json", help="输出 JSON")) -> None:
+    """显示随安装包分发的 Agent skill 目录路径（不联网）。"""
+
+    def action() -> int:
+        path = bundled_skill_dir()
+        if json_mode:
+            _echo_json({"path": str(path)})
+        else:
+            typer.echo(str(path))
+        return 0
+
+    _execute(json_mode, action)
+
+
+@skill_app.command("export")
+def skill_export(
+    destination: Path = typer.Argument(
+        ...,
+        help="Agent 的 skills 目录；会在其中创建 yt-hw-homework/",
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """把随安装包分发的 skill 导出到指定 skills 目录（不联网，不覆盖旧目录）。"""
+
+    def action() -> int:
+        target = export_bundled_skill(destination)
+        if json_mode:
+            _echo_json({"path": str(target)})
+        else:
+            typer.echo(f"已导出 Agent skill：{target}")
         return 0
 
     _execute(json_mode, action)

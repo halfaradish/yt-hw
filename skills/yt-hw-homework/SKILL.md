@@ -12,6 +12,9 @@ description: 作为主控 Agent，调用本机 yt-hw 流水线完成雨课堂全
 
 ## 前提
 
+- `yt-hw` 已安装为全局 console script 并在 PATH 中，可从任意目录调用（如
+  `uv tool install "git+https://github.com/halfaradish/yt-hw.git"`；以 README 为准）；
+  skill 随 wheel/sdist 安装。若找不到 `yt-hw`，停下并让用户先安装，不要自行修改 PATH。
 - 用户已在本机的 `yt-hw` 中完成 `login` 与 `use <课程>`。**不要自己运行 `login` 或
   `use`**；如果 `questions` 报登录/选课问题，停下来告诉用户需要执行哪一步。
 - 不要求 `YT_HW_LLM_*`；本流程使用 `--solver agent`，不访问模型 endpoint。

@@ -22,26 +22,70 @@
 `yt-hw` 用专用 Chrome 配置（不是你的日常 profile）保存登录态；如果使用 Edge，可设置
 `YT_HW_BROWSER_CHANNEL=msedge`。
 
+### 安装为全局命令（推荐；Agent skill 使用这一路径）
+
+仓库地址：<https://github.com/halfaradish/yt-hw>。下面的方式会把 console script
+`yt-hw` 装进 PATH，之后可以在任意目录（包括 OpenCode / DSH 等 Agent 窗口）直接运行
+`yt-hw`，不再依赖仓库目录和 `uv run`：
+
 ```powershell
-git clone <你的仓库地址> yt-hw
+# 使用 uv（会构建并安装 wheel；skill 已随 wheel 安装）
+uv tool install "git+https://github.com/halfaradish/yt-hw.git"
+uv tool update-shell    # 如 yt-hw 尚未在 PATH；按提示重开终端 / Agent 窗口
+yt-hw --version
+yt-hw doctor
+```
+
+更新全局安装（重新从同一 Git 源安装）：
+
+```powershell
+uv tool install --force "git+https://github.com/halfaradish/yt-hw.git"
+```
+
+也可以使用 [pipx](https://pipx.pypa.io/)（已安装 pipx 时）：
+
+```powershell
+pipx install "git+https://github.com/halfaradish/yt-hw.git"
+pipx ensurepath
+```
+
+装好后查看或导出随安装包分发的 Agent skill：
+
+```powershell
+yt-hw skill path
+yt-hw skill export "$env:DSH_HOME\skills"    # DSH 示例；确保 DSH_HOME 已设置
+# 其他客户端：yt-hw skill export "C:\path\to\agent\skills"
+```
+
+`skill export` 会在目标目录下创建 `yt-hw-homework/`（包含 `SKILL.md` 与
+`references/cli-contract.md`），不覆盖已有目录；重新导出前请先删除旧目录。用 wheel
+安装的用户也能直接导出，不需要源码仓库。如果 `DSH_HOME` 未设置，请换成 DSH 实际使用的
+数据目录或其他 Agent 的 skills 目录。
+
+### 从源码运行（开发用）
+
+```powershell
+git clone https://github.com/halfaradish/yt-hw.git
 cd yt-hw
 uv sync --locked
-uv run yt-hw --help
-uv run yt-hw doctor
+uv run yt-hw --version
 ```
+
+下文命令默认 `yt-hw` 已通过全局安装进入 PATH；只使用源码目录时，可把示例中的 `yt-hw`
+换成 `uv run yt-hw`（Agent skill 的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 PATH）。
 
 ## 快速开始
 
 ```powershell
 # 1. 打开可见 Chrome，由本人扫码登录；成功后自动检测并关闭窗口
-uv run yt-hw login
+yt-hw login
 
 # 2. 查看当前学生的课程，选择本机唯一要处理的一门课
-uv run yt-hw courses
-uv run yt-hw use 900001
+yt-hw courses
+yt-hw use 900001
 
 # 3. 只读查看待办作业、题型、作答次数与状态
-uv run yt-hw plan
+yt-hw plan
 
 # 4. 配好求解器（LLM、人工答案单，或下文的 Agent skill）后先预览，再自动运行
 #    A. 自带 OpenAI-compatible 模型
@@ -51,8 +95,8 @@ $env:YT_HW_LLM_MODEL    = "your-model"
 #    B. 或者人工答案单（格式见下）
 #    --answers .\answers.json
 
-uv run yt-hw run --mode dry-run       # 只生成提案和策略决定，零 POST
-uv run yt-hw run                      # 默认 --mode auto：过闸门的题自动提交
+yt-hw run --mode dry-run       # 只生成提案和策略决定，零 POST
+yt-hw run                      # 默认 --mode auto：过闸门的题自动提交
 ```
 
 `run` 的退出码：
@@ -87,17 +131,17 @@ uv run yt-hw run                      # 默认 --mode auto：过闸门的题自�
 `confidence` 缺省为 1.0；低于阈值仍需人工确认。
 
 ```powershell
-uv run yt-hw propose --solver manual --answers .\answers.json
-uv run yt-hw run --solver manual --answers .\answers.json --mode dry-run
+yt-hw propose --solver manual --answers .\answers.json
+yt-hw run --solver manual --answers .\answers.json --mode dry-run
 ```
 
 ### 人工复核与最后机会
 
 ```powershell
-uv run yt-hw review list
-uv run yt-hw review edit <proposal_id> --answers '["true"]' --confidence 1.0
-uv run yt-hw review approve <新的_proposal_id>   # 只记录对精确答案的确认，不发送请求
-uv run yt-hw run                                  # 下一次 run 才会按策略提交
+yt-hw review list
+yt-hw review edit <proposal_id> --answers '["true"]' --confidence 1.0
+yt-hw review approve <新的_proposal_id>   # 只记录对精确答案的确认，不发送请求
+yt-hw run                                  # 下一次 run 才会按策略提交
 ```
 
 - 只剩一次机会的题会被 `held`（退出码 2）。`review approve` 绑定的是
@@ -110,12 +154,20 @@ uv run yt-hw run                                  # 下一次 run 才会按策�
 
 ### 在 Agent 窗口（OpenCode / DSH）中调用（skill 主控，无需 API key）
 
-`skills/yt-hw-homework/SKILL.md` 是通用 Agent Skills 格式的 skill。把
-`skills/yt-hw-homework/` 复制或链接到你所用 Agent 的技能目录并在会话中加载；精确的
-JSON 字段与退出码见同目录的
+`skills/yt-hw-homework/SKILL.md` 是通用 Agent Skills 格式的 skill，已随 wheel / sdist
+一起分发。全局安装 `yt-hw` 后，查看或导出到 Agent 技能目录：
+
+```powershell
+yt-hw skill path
+yt-hw skill export "$env:DSH_HOME\skills"    # DSH 示例；确保已设置 DSH_HOME
+# OpenCode 等其他客户端：yt-hw skill export "C:\path\to\agent\skills"
+```
+
+`skill export` 会在目标 skills 目录下创建 `yt-hw-homework/`（不覆盖已有目录；升级
+skill 前先删除旧目录），然后在新的 Agent 会话中加载。精确的 JSON 字段与退出码见同目录的
 [references/cli-contract.md](skills/yt-hw-homework/references/cli-contract.md)。
-例如 DSH 使用 `$DSH_HOME/skills/yt-hw-homework/`；OpenCode 等客户端请按其文档放入
-对应的 skills 目录。本工具不自动安装 skill。
+本工具不会自动修改任何 Agent 的配置或技能目录。源码仓库中的 `skills/yt-hw-homework/`
+也可直接查看；在源码目录开发时对应命令为 `uv run yt-hw skill ...`。
 
 这里的主控是 Agent 窗口：Agent 自己取题、用窗口额度解题、写临时答案并调用 `yt-hw`。
 `yt-hw` 只负责刷新、校验、闸门与提交；没有任务目录协议，也不需要 `YT_HW_LLM_*`。
@@ -176,8 +228,8 @@ yt-hw run --mode dry-run --solver agent --answers <临时答案文件> --json
 ### 未决状态、同步与账本
 
 ```powershell
-uv run yt-hw sync          # 只读 GET 对账；只解决，不重发；仍有 unknown 时退出 3
-uv run yt-hw report        # 本地账本、最近结果、未决提交
+yt-hw sync          # 只读 GET 对账；只解决，不重发；仍有 unknown 时退出 3
+yt-hw report        # 本地账本、最近结果、未决提交
 ```
 
 若 POST 超时、连接中断或 5xx，或 2xx 后连续 GET 仍看不到状态变化，attempt 进入 `unknown`
@@ -189,8 +241,9 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 
 - 不处理主观题、未知题型、签到、讨论、考试，也不会把含主观题的作业“拆一半”交。
 - 不做 DOM 自动点击、滑块/验证码识别或绕过；遇到人机验证会退出并交给你在可见窗口处理。
-- 不自动安装或调用 OpenCode、WorkBuddy、DSH 等 Agent 窗口，也不内置厂商专用 driver；
-  它只提供 Agent 通过 skill 调用的 `questions --json` 与 `--solver agent` 契约。
+- 不自动安装或调用 OpenCode、WorkBuddy、DSH 等 Agent 窗口，也不内置厂商专用 driver，
+  也不会自行修改它们的技能目录；`yt-hw skill export` 只在你显式指定的 skills 目录写出
+  `yt-hw-homework/`，是否加载由你在对应 Agent 中决定。
 - 不管理多账号、多课程并行、云同步、代理池；v0.1 不提供常驻定时器或图形界面。
 - 不硬编码任何真实课堂、学校、SKU、账号、答案或 Cookie；也不带任何预置 API key。
 - 只允许 `https://www.yuketang.cn`；其他学校私有部署或域名会在发请求前报

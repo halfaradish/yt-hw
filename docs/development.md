@@ -29,7 +29,7 @@ uv run lint-imports
 
 ```powershell
 uv build
-uv run python -c "import zipfile,glob; z=zipfile.ZipFile(glob.glob('dist/*.whl')[0]); print([n for n in z.namelist() if 'outline_index' in n or 'solve_v1' in n])"
+uv run python -c "import zipfile,pathlib; z=zipfile.ZipFile(next(pathlib.Path('dist').glob('*.whl'))); print([n for n in z.namelist() if 'skills/yt-hw-homework/' in n])"
 ```
 
 ## 目录
@@ -49,6 +49,7 @@ src/yt_hw/
     yuketang/              BrowserSession、HTML/JSON normalize、payload、YuketangClient
     storage/               FileBlobStore、SqliteStateStore、迁移与触发器
     solver/                ManualSolver、AgentAnswerSolver、OpenAICompatibleSolver
+    skill_bundle.py        定位随包分发的 skill、导出到 Agent skills 目录
     system/ http.py        时钟/睡眠、公开资源下载
   prompts/solve_v1.md       LLM 系统提示（版本化）
   bootstrap.py             组合根（唯一连接各层的地方）
@@ -75,6 +76,12 @@ skills/yt-hw-homework/    主控 Agent 的 skill（SKILL.md + references/cli-con
 - CLI 面向用户的说明保持中文；JSON 键、枚举值、事件名保持英文。
 - `questions --json`、`--solver agent` 的字段、错误语义与 `skills/yt-hw-homework/`
   中的契约参考必须同步更新；修改 skill 时不要引入新的提交路径或任务存储。
+- skill 的唯一源码在 `skills/yt-hw-homework/`。`pyproject.toml` 的 wheel
+  `force-include` 把它打包到 `yt_hw/skills/yt-hw-homework/`，sdist 也包含
+  `skills/`；`skill_bundle.py` 优先读安装包内副本（源码运行回退到仓库目录）。
+  因此 wheel 安装的用户可用 `yt-hw skill path` / `yt-hw skill export <skills-dir>`
+  获取 skill，不必依赖仓库；改 skill 后务必检查 wheel 内容。导出绝不覆盖已有目录，
+  也不自动改 Agent 配置。
 - 真实浏览器探测用临时 `YT_HW_HOME` 和本机已有的登录态副本；结束即删，不写入仓库，
   也不要把原始响应贴进 issue/日志。
 
