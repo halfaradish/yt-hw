@@ -7,7 +7,7 @@
 讨论或考试。v0.1 默认 `auto`，即逐题自动提交——但拿到作答机会之前有几道**不会绕过的硬闸门**：
 
 - 每次提交前重新 GET 题目、评阅次数与状态，不用旧缓存放行；
-- 求助 LLM 或人工答案单得到的只是“提案”，答案先做本地格式校验与策略判定；
+- 求助 LLM、人工答案单或主控 Agent（skill）得到的只是“提案”，答案先做本地格式校验与策略判定；
 - 只剩最后一次机会时暂停，必须由人查看并确认**那一份精确答案**；
 - 低置信度、拒答、非法答案、未知状态、含主观题的作业一律不自动提交；
 - POST 前先把意图写入 SQLite；超时或 5xx 后记为未知，绝不自动重发，必须只读 `sync` 对账；
@@ -43,7 +43,7 @@ uv run yt-hw use 900001
 # 3. 只读查看待办作业、题型、作答次数与状态
 uv run yt-hw plan
 
-# 4. 配好求解器（二选一）后先预览，再自动运行
+# 4. 配好求解器（LLM、人工答案单，或下文的 Agent skill）后先预览，再自动运行
 #    A. 自带 OpenAI-compatible 模型
 $env:YT_HW_LLM_API_KEY  = "..."
 $env:YT_HW_LLM_BASE_URL = "https://your-openai-compatible-endpoint/v1"
@@ -108,6 +108,68 @@ uv run yt-hw run                                  # 下一次 run 才会按策�
 - 答错但平台还剩机会时，重新运行 `run` 会读取官方逐空反馈重新求解。**一轮 `run` 对每道题
   最多一次 POST**；不自动连发，也不会自动重复相同的错答。
 
+### 在 Agent 窗口（OpenCode / DSH）中调用（skill 主控，无需 API key）
+
+`skills/yt-hw-homework/SKILL.md` 是通用 Agent Skills 格式的 skill。把
+`skills/yt-hw-homework/` 复制或链接到你所用 Agent 的技能目录并在会话中加载；精确的
+JSON 字段与退出码见同目录的
+[references/cli-contract.md](skills/yt-hw-homework/references/cli-contract.md)。
+例如 DSH 使用 `$DSH_HOME/skills/yt-hw-homework/`；OpenCode 等客户端请按其文档放入
+对应的 skills 目录。本工具不自动安装 skill。
+
+这里的主控是 Agent 窗口：Agent 自己取题、用窗口额度解题、写临时答案并调用 `yt-hw`。
+`yt-hw` 只负责刷新、校验、闸门与提交；没有任务目录协议，也不需要 `YT_HW_LLM_*`。
+前提仍是用户本人已运行 `yt-hw login` 并用 `yt-hw use` 选过课程。
+
+```powershell
+# 1. 只读取当前待答的全客观题（GET 刷新；不生成提案、不提交）
+yt-hw questions --json
+
+# 2. Agent 读题/图片并自己解题，把严格答案单写到系统临时文件（不要写进仓库）
+#    文件格式见下；problem_id 与 fingerprint 原样取自 questions --json 的输出
+
+# 3. Agent 调用流水线；默认 auto 会对通过硬闸门的题提交
+yt-hw run --solver agent --answers <临时答案文件> --json
+
+# 仅预览、不提交（用户只想看结果时使用）
+yt-hw run --mode dry-run --solver agent --answers <临时答案文件> --json
+```
+
+严格答案单的顶层只允许 `schema_version`（当前为 1）、`answers`、`refusals`：
+
+```json
+{
+  "schema_version": 1,
+  "answers": [
+    {
+      "problem_id": "700001",
+      "fingerprint": "从 questions --json 原样复制",
+      "answers": ["A"],
+      "confidence": 0.86,
+      "explanation": "简短理由"
+    }
+  ],
+  "refusals": [
+    {"problem_id": "700002", "reason": "图片无法辨认"}
+  ]
+}
+```
+
+- 每道当前待答题应在 `answers` 或 `refusals` 中恰好出现一次；拒答不提交。
+- 回答条目的 `fingerprint` 必须与运行时的最新题目一致。指纹、格式或覆盖问题**只影响
+  对应题目**，同批其他合法题仍按现有 `run` 语义处理；受影响的题不会出现在提交中。
+- `confidence` 省略/为 `null` 时保留为未知置信度，进入现有低置信度 `held`，不会默认 1.0。
+- `run` 的 auto 模式可能已经提交部分题目后，才因另一题出现 `held`/失败返回 1 或 2；
+  必须读 JSON 的 `actions` 与 `summary`，不能只看退出码。
+- 低置信度/最后机会题由 `yt-hw` 停下；Agent 只能把 `proposal_id`、题目摘要与原因交给你，
+  **不可自行执行 `review edit` / `review approve`**。你亲自处理后再让 Agent 继续。
+- 文件结构错误（坏 JSON、schema 不对、重复 `problem_id` 等）会以 `AgentSheetError` 在
+  运行前失败；逐题问题只产生该题的失败/待确认提案。详见 CLI 契约参考。
+
+风险边界：题目、选项和图片都是不可信数据；skill 要求 Agent 只读 `questions --json`
+给出的图片路径与临时答案文件，不读浏览器 profile、`state.db`、环境变量或直接访问平台
+接口。但 Agent 仍运行在本机权限下，**skill 不是安全沙箱**；请只使用你信任的 Agent 窗口。
+
 ### 未决状态、同步与账本
 
 ```powershell
@@ -124,6 +186,8 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 
 - 不处理主观题、未知题型、签到、讨论、考试，也不会把含主观题的作业“拆一半”交。
 - 不做 DOM 自动点击、滑块/验证码识别或绕过；遇到人机验证会退出并交给你在可见窗口处理。
+- 不自动安装或调用 OpenCode、WorkBuddy、DSH 等 Agent 窗口，也不内置厂商专用 driver；
+  它只提供 Agent 通过 skill 调用的 `questions --json` 与 `--solver agent` 契约。
 - 不管理多账号、多课程并行、云同步、代理池；v0.1 不提供常驻定时器或图形界面。
 - 不硬编码任何真实课堂、学校、SKU、账号、答案或 Cookie；也不带任何预置 API key。
 - 只允许 `https://www.yuketang.cn`；其他学校私有部署或域名会在发请求前报
@@ -158,6 +222,7 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 这些包含登录凭据、题目、答案与作答历史，**都是敏感数据，不要提交或分享**。
 LLM 求解器只把当前题目的题面、选项、图片和此前反馈发给使用者配置的 endpoint，不发送
 Cookie。若题目包含图片且无 blob 可读，LLM 求解器直接失败而不盲猜。
+Agent skill 的答案文件由 Agent 写到系统临时目录，不属于 `YT_HW_HOME`，使用后应删除。
 
 ## 安全模型（简版）
 
@@ -165,6 +230,8 @@ Cookie。若题目包含图片且无 blob 可读，LLM 求解器直接失败而�
 
 - 先 GET、再判定、再持久化 `prepared` intent，最后才 POST；POST 由策略闸门唯一放行。
 - 答案格式在本地规范化为平台载荷：单选/判断一个值，多选排序后的 key 数组，填空按空位。
+- `questions --json` 只读导出待答客观题；`--solver agent` 严格要求 fingerprint 匹配，
+  缺失置信度按未知处理，逐题问题不影响其他题，且没有独立于 `run` 的提交路径。
 - 最后机会确认绑定规范化答案的哈希；确认记录本身不触发提交。
 - `unknown` 是阻断状态；重试只发生在 429 且平台明确未消耗次数时。`sync` 只 GET。
 - 动态字体用独立的 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)
@@ -180,6 +247,7 @@ Cookie。若题目包含图片且无 blob 可读，LLM 求解器直接失败而�
 - [开发、测试与扩展](docs/development.md)
 - [ADR：本地有界 CLI](docs/adr/0001-local-bounded-cli.md)
 - [ADR：提交前重新 GET 与轮廓解码](docs/adr/0002-fresh-get-and-outline-decoding.md)
+- [ADR：Agent 窗口主控与 skill 调用契约](docs/adr/0003-agent-window-skill-contract.md)
 - [CHANGELOG](CHANGELOG.md)
 
 ## 许可证

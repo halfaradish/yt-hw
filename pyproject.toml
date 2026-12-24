@@ -49,7 +49,7 @@ dev = [
 packages = ["src/yt_hw"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "scripts", "docs", "README.md", "CHANGELOG.md", "LICENSE", ".importlinter", "pyproject.toml"]
+include = ["src", "tests", "scripts", "docs", "skills", "README.md", "CHANGELOG.md", "LICENSE", ".importlinter", "pyproject.toml"]
 
 [tool.ruff]
 line-length = 100

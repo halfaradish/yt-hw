@@ -74,7 +74,8 @@ class AppConfig:
             raise ConfigError(
                 "LLM 求解器尚未配置，请设置环境变量: "
                 + "、".join(missing)
-                + "；也可以改用 --solver manual --answers <答案单.json>"
+                + "；也可以改用 --solver manual 或 --solver agent 搭配 "
+                "--answers <答案单.json>"
             )
         assert self.llm_base_url is not None
         assert self.llm_model is not None

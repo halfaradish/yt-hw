@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from yt_hw.adapters.font import OutlineFontDecoder
 from yt_hw.adapters.http import HttpxDownloader
-from yt_hw.adapters.solver import ManualSolver, OpenAICompatibleSolver
+from yt_hw.adapters.solver import AgentAnswerSolver, ManualSolver, OpenAICompatibleSolver
 from yt_hw.adapters.storage import FileBlobStore, SqliteStateStore
 from yt_hw.adapters.system import SystemClock, SystemSleeper
 from yt_hw.adapters.yuketang import BrowserSession, YuketangClient
@@ -22,6 +22,7 @@ from yt_hw.application.usecases.course import (
 )
 from yt_hw.application.usecases.ingest import IngestService
 from yt_hw.application.usecases.planning import PlanService
+from yt_hw.application.usecases.questions import QuestionsService
 from yt_hw.application.usecases.reconcile import ReconcileService
 from yt_hw.application.usecases.report import ReportService
 from yt_hw.application.usecases.review import ReviewService
@@ -145,6 +146,14 @@ class AppContext:
     def ingest_service(self) -> IngestService:
         return IngestService(self.open_gateway(), self.store, self.clock)
 
+    def questions_service(self) -> QuestionsService:
+        return QuestionsService(
+            self.open_gateway(),
+            self.store,
+            self.blob_store,
+            self.clock,
+        )
+
     def review_service(self) -> ReviewService:
         return ReviewService(self.store, self.clock)
 
@@ -160,18 +169,23 @@ class AppContext:
         *,
         answers_path: Path | None = None,
     ) -> AnswerSolver:
-        """Resolve ``auto|llm|manual`` with explicit credentials/path errors."""
+        """Resolve ``auto|llm|manual|agent`` with explicit input errors."""
 
         selected = choice.strip().lower()
-        if selected not in {"auto", "llm", "manual"}:
-            raise ConfigError("--solver 只能是 auto、llm 或 manual")
+        if selected not in {"auto", "llm", "manual", "agent"}:
+            raise ConfigError("--solver 只能是 auto、llm、manual 或 agent")
         if selected == "manual" and answers_path is None:
             raise ConfigError("--solver manual 需要同时提供 --answers <答案单.json>")
+        if selected == "agent" and answers_path is None:
+            raise ConfigError("--solver agent 需要同时提供 --answers <答案单.json>")
         if selected == "llm" and answers_path is not None:
-            raise ConfigError("--answers 只能与 --solver manual 或 auto 一起使用")
+            raise ConfigError("--answers 只能与 --solver manual、agent 或 auto 一起使用")
 
-        if answers_path is not None and selected in {"auto", "manual"}:
-            solver: AnswerSolver = ManualSolver(answers_path)
+        solver: AnswerSolver
+        if answers_path is not None and selected == "agent":
+            solver = AgentAnswerSolver(answers_path)
+        elif answers_path is not None and selected in {"auto", "manual"}:
+            solver = ManualSolver(answers_path)
         elif selected in {"auto", "llm"}:
             api_key, base_url, model = self.config.require_llm()
             solver = OpenAICompatibleSolver(

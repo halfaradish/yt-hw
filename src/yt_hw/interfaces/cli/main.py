@@ -16,6 +16,7 @@ from yt_hw import __version__
 from yt_hw.application.results import (
     DoctorReport,
     IngestResult,
+    QuestionAssignment,
     ReconcileReport,
     ReportData,
     ReviewItem,
@@ -238,6 +239,35 @@ def _render_ingest(results: Sequence[IngestResult]) -> None:
             f"- {result.title} leaf={result.leaf_id}｜题目 {result.problem_count}｜"
             f"待作答 {result.open_count}｜raw {result.raw_hash[:12]}…｜{result.decode_version}"
         )
+
+
+def _render_questions(assignments: Sequence[QuestionAssignment]) -> None:
+    if not assignments:
+        typer.echo("没有待作答的全客观题。")
+        return
+    for assignment in assignments:
+        typer.echo(
+            f"\n{assignment.title}｜leaf={assignment.leaf_id}｜待答 {len(assignment.questions)} 题"
+        )
+        if assignment.deadline is not None:
+            typer.echo(f"截止时间：{assignment.deadline.isoformat()}")
+        for question in assignment.questions:
+            typer.echo(
+                f"\n第 {question.index} 题｜{question.type.value}｜{question.problem_id}｜"
+                f"剩余 {question.remaining} 次"
+            )
+            typer.echo("  " + question.stem.replace("\n", " ")[:800])
+            if question.options:
+                typer.echo(
+                    "  选项："
+                    + "；".join(f"{option.key}={option.text}" for option in question.options)[:800]
+                )
+            if question.images:
+                for image in question.images:
+                    typer.echo(f"  图片：{image.local_path}")
+    typer.echo(
+        "\n让 Agent 使用 `yt-hw questions --json` 获取完整题面、fingerprint 与本地图片路径。"
+    )
 
 
 def _outcome_label(value: OutcomeClassification | None) -> str:
@@ -473,10 +503,34 @@ def ingest(
 
 
 @app.command()
+def questions(
+    leaf: list[str] | None = typer.Option(None, "--leaf", help="只处理指定 leaf id，可重复"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """读取当前待答的全客观题（GET 刷新题目，只读，不生成提案）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            course = ctx.course_service().get_selected_course()
+            assignments = ctx.questions_service().pending(course, leaf)
+        if json_mode:
+            _echo_json(assignments)
+        else:
+            _render_questions(assignments)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@app.command()
 def propose(
     leaf: list[str] | None = typer.Option(None, "--leaf", help="使用本机已 ingest 的指定 leaf"),
-    solver: str = typer.Option("auto", "--solver", help="auto、llm 或 manual"),
-    answers: Path | None = typer.Option(None, "--answers", help="人工答案单 JSON 路径"),
+    solver: str = typer.Option("auto", "--solver", help="auto、llm、manual 或 agent"),
+    answers: Path | None = typer.Option(
+        None,
+        "--answers",
+        help="答案单 JSON 路径（manual）或严格 agent 答案单路径（agent）",
+    ),
     json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
 ) -> None:
     """为待作答题目生成提案；只写本机提案，不提交。"""
@@ -587,8 +641,12 @@ def review_edit(
 def run(
     mode: str = typer.Option("auto", "--mode", help="auto、dry-run 或 review"),
     leaf: list[str] | None = typer.Option(None, "--leaf", help="只处理指定 leaf id，可重复"),
-    solver: str = typer.Option("auto", "--solver", help="auto、llm 或 manual"),
-    answers: Path | None = typer.Option(None, "--answers", help="人工答案单 JSON 路径"),
+    solver: str = typer.Option("auto", "--solver", help="auto、llm、manual 或 agent"),
+    answers: Path | None = typer.Option(
+        None,
+        "--answers",
+        help="答案单 JSON 路径（manual）或严格 agent 答案单路径（agent）",
+    ),
     json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
 ) -> None:
     """计划→做题→硬闸门→提交→复核；默认 auto 会逐题自动提交。"""

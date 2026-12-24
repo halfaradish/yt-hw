@@ -42,13 +42,13 @@ src/yt_hw/
     rules/                 answer_format / policy / outcome / fingerprint
   application/
     ports/                 BlobStore / StateStore / YuketangGateway / AnswerSolver / Clock / Sleeper
-    usecases/              course / planning / ingest / propose / review / submit / reconcile / run / report
+    usecases/              course / planning / ingest / questions / propose / review / submit / reconcile / run / report
     results.py             CLI/JSON 边界 DTO
   adapters/
     font/                  Noto 轮廓索引 + 密文字体解码
     yuketang/              BrowserSession、HTML/JSON normalize、payload、YuketangClient
     storage/               FileBlobStore、SqliteStateStore、迁移与触发器
-    solver/                ManualSolver、OpenAICompatibleSolver
+    solver/                ManualSolver、AgentAnswerSolver、OpenAICompatibleSolver
     system/ http.py        时钟/睡眠、公开资源下载
   prompts/solve_v1.md       LLM 系统提示（版本化）
   bootstrap.py             组合根（唯一连接各层的地方）
@@ -59,6 +59,7 @@ tests/
   unit/                    domain、存储、字体、求解器、用案例、CLI
   fixtures/fonts/          OFL 来源的 10 个字形小字体（密文轮换）
 scripts/build_outline_index.py
+skills/yt-hw-homework/    主控 Agent 的 skill（SKILL.md + references/cli-contract.md）
 ```
 
 ## 修改时的约定
@@ -72,6 +73,8 @@ scripts/build_outline_index.py
   返回的字体复制进仓库。**
 - 新的发布字段或外部依赖要同步更新 `pyproject.toml`、`uv.lock`、本文件与 CHANGELOG。
 - CLI 面向用户的说明保持中文；JSON 键、枚举值、事件名保持英文。
+- `questions --json`、`--solver agent` 的字段、错误语义与 `skills/yt-hw-homework/`
+  中的契约参考必须同步更新；修改 skill 时不要引入新的提交路径或任务存储。
 - 真实浏览器探测用临时 `YT_HW_HOME` 和本机已有的登录态副本；结束即删，不写入仓库，
   也不要把原始响应贴进 issue/日志。
 

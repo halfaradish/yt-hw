@@ -9,9 +9,9 @@ from pydantic import Field
 from yt_hw.domain.model.attempt import AttemptRecord
 from yt_hw.domain.model.common import DomainModel
 from yt_hw.domain.model.course import CourseSummary
-from yt_hw.domain.model.enums import OutcomeClassification, RunMode
+from yt_hw.domain.model.enums import OutcomeClassification, QuestionType, RunMode
 from yt_hw.domain.model.outcome import Outcome, OutcomeRow
-from yt_hw.domain.model.problem import Problem
+from yt_hw.domain.model.problem import Blank, Option, Problem
 from yt_hw.domain.model.proposal import AnswerProposal, PolicyDecision
 from yt_hw.domain.model.snapshot import ProblemSnapshot
 
@@ -116,3 +116,37 @@ class DoctorReport(DomainModel):
     selected_course: CourseSummary | None = None
     pending_confirmations: int = 0
     unresolved_attempts: int = 0
+
+
+class QuestionImage(DomainModel):
+    """One locally readable image referenced by a question."""
+
+    sha256: str
+    media_type: str
+    alt: str = ""
+    local_path: str
+
+
+class QuestionView(DomainModel):
+    """Current open question content for an external agent to solve."""
+
+    problem_id: str
+    index: int = Field(ge=1)
+    type: QuestionType
+    type_text: str
+    score: float
+    stem: str
+    options: tuple[Option, ...] = ()
+    blanks: tuple[Blank, ...] = ()
+    images: tuple[QuestionImage, ...] = ()
+    fingerprint: str
+    remaining: int
+
+
+class QuestionAssignment(DomainModel):
+    """One eligible assignment and its currently open objective questions."""
+
+    leaf_id: str
+    title: str
+    deadline: datetime | None = None
+    questions: tuple[QuestionView, ...] = ()

@@ -47,6 +47,7 @@ login (headed, human QR)
   -> plan (GET only)                    待办 -> 作业元数据 -> 题型/次数/状态
   -> ingest (GET only)                  作业原文 / 字体 / 图片 -> blobs
                                         -> 解码后的 Problem + ProblemSnapshot -> SQLite
+  -> questions (GET only)               待办 -> 当前 OPEN 客观题（题面/本地图片/fingerprint）
   -> propose                            求解器 -> 本地格式校验 -> AnswerProposal
   -> review                             查看、编辑、对精确答案 approve
   -> run
@@ -54,6 +55,7 @@ login (headed, human QR)
        plan -> ingest -> propose
        decide_policy                   硬闸门
        SubmitAttemptService            预写 prepared -> POST -> GET 复核
+  -> Agent 窗口（skill 主控）          questions -> 自行解题 -> 严格答案单 -> run --solver agent
   -> sync (GET only)                    重新核对未决尝试；从不重新 POST
 ```
 
@@ -91,6 +93,10 @@ login (headed, human QR)
    在可见浏览器自行完成；登录也只开可见 Chrome 让本人扫码。
 10. **单部署。** 非 `https://www.yuketang.cn` 的 base URL 抛
     `UnsupportedDeployment`，不会「试一下」。
+11. **外部 Agent 不是旁路。** `questions --json` 只读导出当前 OPEN 客观题；
+    `--solver agent` 仍只返回 `ProposalDraft`，每条答案以 `fingerprint` 绑定最新题目，
+    逐题失败只影响该题，缺失置信度仍为 `None` 并触发低置信度闸门。没有独立于
+    `ProposalService` / `RunService` 的提交路径。`skills/` 只是使用说明，不是安全沙箱。
 
 ### 4.1 策略判定顺序
 
@@ -153,6 +159,11 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
 包含规范化题目、图片引用（blob SHA）、此前的逐空反馈；`ProposalDraft` 只是建议。
 
 - `ManualSolver`：读取用户给出的 JSON 答案单；缺题返回 REFUSED。
+- `AgentAnswerSolver`（`--solver agent`）：读取主控 Agent 写的严格本地答案单，不调用
+  模型 endpoint，不要求 `YT_HW_LLM_*`；顶层 `schema_version/answers/refusals` 的结构
+  错误以 `AgentSheetError` 退出 1。每条回答带 `fingerprint`，与当前 `Problem` 不一致时
+  该题返回 FAILED；字段非法或未覆盖的题也只产生该题的 FAILED；`confidence` 省略或
+  `null` 保持 `None`；拒答生成 REFUSED。答案格式仍由 `check_answer_format` 兜底。
 - `OpenAICompatibleSolver`：调用用户自己的 OpenAI-compatible `/chat/completions`；
   API key、base URL、模型均由环境变量给出，不内置 key，不自动重试请求。
   系统提示词（`src/yt_hw/prompts/solve_v1.md`）把题面、选项、反馈和图片声明为不可信
@@ -162,6 +173,32 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
 本地 `check_answer_format` 为最终边界：单选 1 个合法 key；多选去重排序后的合法 key
 列表；判断 `true`/`false`；填空按空位数量逐空非空。规范化后的答案才参与哈希、确认与
 提交载荷构造。
+
+### 6.1 Agent 窗口主控与 skill 调用契约
+
+主控关系是：**Agent 窗口（OpenCode / DSH 等）读取 skill、取题、用自身窗口解题并调用
+`yt-hw`**；`yt-hw` 不做 agent 调度，不创建任务目录，不保存任务/回执状态，也不感知
+具体厂商。Phase 0 不再提供 `agent next/list/submit` 或任务卡片协议。
+
+- `QuestionsService`（`yt-hw questions --json`）复用 `IngestService.ingest_pending` 的
+  GET 管道，读取最新 bundle，只保留 `ProblemStateStatus.OPEN` 的客观题，返回
+  `QuestionAssignment` DTO：`leaf_id/title/deadline/questions`，每题带 `stem/options/
+  blanks/images/fingerprint/remaining`。图片只暴露本地 blob 的绝对 `local_path`，不回传
+  远程 URL；blob 缺失时以 `StorageError` 失败关闭。它不生成提案、不写 attempt、不 POST。
+- `--solver agent`（`AgentAnswerSolver`）是新的严格答案单适配器；答案单写到系统临时
+  目录，不进入 `YT_HW_HOME` 或数据库。文件级错误（坏 JSON、schema 版本、顶层字段、
+  重复 `problem_id`）在构造阶段拒绝；逐题错误（fingerprint 过期、格式错误、答案缺失、
+  拒答原因空）只影响该题，同批其他合法题仍按现有 `run` 语义处理。用户已确认采用此
+  “只影响该题”语义。
+- 复用现有 `run` / `propose`：`--solver agent --answers <file>` 进入同一个
+  `ProposeService`、`decide_policy`、`SubmitAttemptService` 和 review 流程；没有新的
+  POST 路径。Agent 在用户要求“完成/提交”时可以直接 `run`（默认 auto）；低置信度、
+  最后机会、未决和错误仍按表格退出码停下。人工确认只能由用户亲自运行
+  `review edit` / `review approve`。
+- skill 位于 `skills/yt-hw-homework/SKILL.md`，精确 JSON 与退出码契约在同目录
+  `references/cli-contract.md`。skill 声明题干/图片为不可信数据，要求 Agent 不读取
+  profile、`state.db`、环境变量或直接访问平台接口；但 Agent 在本机权限下运行，
+  skill 本身不是安全沙箱。
 
 ## 7. 持久化与报告
 

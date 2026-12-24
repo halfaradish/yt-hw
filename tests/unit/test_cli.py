@@ -14,7 +14,19 @@ runner = CliRunner()
 def test_help_lists_public_commands() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for command in ("login", "doctor", "courses", "use", "plan", "run", "sync", "report"):
+    for command in (
+        "login",
+        "doctor",
+        "courses",
+        "use",
+        "plan",
+        "ingest",
+        "questions",
+        "propose",
+        "run",
+        "sync",
+        "report",
+    ):
         assert command in result.stdout
     assert "review" in result.stdout
     assert "不绕过" not in result.stdout  # help stays concise
@@ -92,6 +104,32 @@ def test_run_with_missing_manual_sheet_fails_cleanly(
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["error"]["type"] == "ManualSheetError"
+    assert not (tmp_path / "home" / "chrome-profile").exists()
+
+
+def test_run_with_missing_agent_sheet_fails_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("YT_HW_HOME", str(tmp_path / "home"))
+    missing = tmp_path / "missing-agent-answers.json"
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "--mode",
+            "auto",
+            "--solver",
+            "agent",
+            "--answers",
+            str(missing),
+            "--json",
+        ],
+    )
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert payload["error"]["type"] == "AgentSheetError"
+    assert "无法读取" in payload["error"]["message"]
     assert not (tmp_path / "home" / "chrome-profile").exists()
 
 

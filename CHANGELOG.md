@@ -17,3 +17,13 @@ All notable changes to this project are documented here. The format follows
   versioned untrusted-data prompt.
 - Read-only `sync` reconciliation and an append-only attempt/outcome ledger.
 - `--json` output on every command and stable exit codes for held/unknown states.
+- `yt-hw questions --json`: GET-refreshed Open objective questions with stems,
+  options, local image paths, fingerprints and remaining attempts; no proposals
+  or submissions are created.
+- `--solver agent`: stateless strict answer sheet for an Agent window that
+  drives the CLI itself. Fingerprint-bound answers, per-question failures,
+  explicit/unknown confidence handling and refusals, reusing every existing
+  policy and submission gate.
+- `skills/yt-hw-homework/SKILL.md` and its CLI contract reference: a portable
+  Agent Skills workflow for OpenCode / DSH-style agent windows, with no task
+  store, vendor driver or provider-specific API.
