@@ -27,3 +27,12 @@ All notable changes to this project are documented here. The format follows
 - `skills/yt-hw-homework/SKILL.md` and its CLI contract reference: a portable
   Agent Skills workflow for OpenCode / DSH-style agent windows, with no task
   store, vendor driver or provider-specific API.
+
+### Fixed
+
+- Documented the existing distinction between run-level `errors` and
+  per-question `FAILED`/`REFUSED` proposals (`kind=skipped` / `not_ready`,
+  which do not change the exit code). `RunAction` now carries
+  `proposal_status`, `failure_reason` and `validation_issues`, and the run
+  summary reports skipped/unsubmitted counts so an `exit 0` cannot hide
+  unsent questions.

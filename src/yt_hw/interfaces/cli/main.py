@@ -306,6 +306,10 @@ def _render_run_report(report: RunReport) -> None:
         typer.echo(line)
         if action.message:
             typer.echo(f"    {action.message}")
+        if action.failure_reason:
+            typer.echo(f"    原因：{action.failure_reason}")
+        if action.validation_issues:
+            typer.echo("    校验：" + "；".join(action.validation_issues))
         if action.proposal_id:
             typer.echo(f"    proposal={action.proposal_id}")
     typer.echo(f"\n{report.summary}")

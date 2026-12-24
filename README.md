@@ -59,8 +59,8 @@ uv run yt-hw run                      # 默认 --mode auto：过闸门的题自�
 
 | 退出码 | 含义 |
 |---|---|
-| 0 | 本轮没有错误，没有仍需人工确认的题（或没有待办） |
-| 1 | 本地/配置/解码/求解或单题错误，或本轮有错误项 |
+| 0 | 运行结束，无 `errors`、`held`、`unknown`，未达本轮上限（或没有待办）；**仍可能有 `skipped` 的逐题失败/拒答，必须看 actions** |
+| 1 | 运行级错误（`RunReport.errors > 0`，如读取/解码某作业失败、提交调用抛错）或配置/文件级错误 JSON；单题 FAILED/REFUSED 不算 |
 | 2 | 需要你处理：登录失效/浏览器不可用/验证拦截；低置信或最后机会待确认；命中本轮提交上限 |
 | 3 | 存在**未决提交**。先 `yt-hw report --json`、`yt-hw sync`，在状态明确前不会发送新提交 |
 
@@ -159,8 +159,11 @@ yt-hw run --mode dry-run --solver agent --answers <临时答案文件> --json
 - 回答条目的 `fingerprint` 必须与运行时的最新题目一致。指纹、格式或覆盖问题**只影响
   对应题目**，同批其他合法题仍按现有 `run` 语义处理；受影响的题不会出现在提交中。
 - `confidence` 省略/为 `null` 时保留为未知置信度，进入现有低置信度 `held`，不会默认 1.0。
-- `run` 的 auto 模式可能已经提交部分题目后，才因另一题出现 `held`/失败返回 1 或 2；
-  必须读 JSON 的 `actions` 与 `summary`，不能只看退出码。
+- 逐题 FAILED/REFUSED 在报告中是 `kind=skipped`（dry-run 为 `proposal`）+
+  `decision.reason=not_ready`，计入 `skipped`，**不会增加 `errors`，通常仍为 exit 0**；
+  `exit 1` 只表示运行级 `errors > 0` 或错误 JSON，`exit 2` 是 `held`/本轮上限（或登录等
+  错误 JSON）。必须逐条读 `actions` 的 `kind`、`proposal_status`、`failure_reason`、
+  `validation_issues`；`exit 0` 或 `errors=0` 不代表全部题都已提交。
 - 低置信度/最后机会题由 `yt-hw` 停下；Agent 只能把 `proposal_id`、题目摘要与原因交给你，
   **不可自行执行 `review edit` / `review approve`**。你亲自处理后再让 Agent 继续。
 - 文件结构错误（坏 JSON、schema 不对、重复 `problem_id` 等）会以 `AgentSheetError` 在

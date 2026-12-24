@@ -102,26 +102,47 @@ yt-hw run --mode dry-run --solver agent --answers <临时答案文件> --json
 报告字段：`exit_code`、`submissions`、`correct`、`wrong`、`exhausted`、`held`、
 `unknown`、`errors`、`skipped`、`limit_reached`、`summary`、`actions`。
 每个 action 有 `kind`（如 `submitted` / `held` / `skipped` / `blocked` / `error`）、
-`problem_id`、`proposal_id`、`answers`、`confidence`、`decision`、`message`。
+`problem_id`、`proposal_id`、`proposal_status`、`failure_reason`、`validation_issues`、
+`answers`、`confidence`、`decision`、`message`。
+
+**先理解计数**：`errors` / `kind=error` 只表示运行级异常（例如读取/解码某份作业失败、
+提交调用抛错），不表示某道题的答案不合格。逐题 FAILED/REFUSED 的提案会被策略判为
+`not_ready`，在报告中是 `kind=skipped`、计入 `skipped`，**不计入 `errors`，通常也不改变
+退出码**。因此 `exit 0`、`errors=0` 都不等于所有题都已提交。
 
 ### 4. 处理结果
 
-- **exit 0**：本轮没有错误/待确认/未决；按 action 汇总已提交的题和判分结果。
-- **exit 2（RunReport）**：有题目需要人工确认（低置信度、最后机会）或达到本轮上限。
-  停下并汇报这些题的 `proposal_id`、题目摘要、答案和原因；告诉用户需要自己用
-  `yt-hw review list` / `yt-hw review edit` / `yt-hw review approve` 处理。不要代替
-  用户确认，也不要反复重跑试图绕过。
+- **exit 0**：本轮没有 `unknown`、`errors`、`held`，也未达到本轮上限。仍可能有
+  `skipped` 的逐题失败或拒答；**只有 `kind=submitted` 的 action 才是已确认提交**。
+- **exit 1**：
+  - 若输出是 `{"ok": false, "error": {"type": "...", "message": "..."}}`：配置或文件级
+    格式等错误（例如坏 JSON/schema 引发的 `AgentSheetError` 在运行前失败，未创建提案）；
+    按 `message` 修正答案文件或告诉用户，不要提交。
+  - 若输出是 RunReport：表示 `errors > 0`，即至少一个**运行级**错误（例如读取/解码
+    某份作业失败、提交调用抛错），**不是**逐题 FAILED/REFUSED；本轮可能已成功提交其他
+    题。看 `actions` 中 `kind=error` 定位，只补未完成题，已提交的题不要重复提交。
+- **exit 2**：若输出是 RunReport，说明有题目需要人工确认（低置信度、最后机会）或达到
+  本轮上限；停下并汇报这些题的 `proposal_id`、题目摘要、答案和原因，告诉用户需要自己
+  用 `yt-hw review list` / `yt-hw review edit` / `yt-hw review approve` 处理。若输出是
+  错误 JSON，则表示登录/会话/人工拦截，停下并把错误交给用户处理。不要代替用户确认，
+  也不要反复重跑试图绕过。
 - **exit 3**：存在未决提交。**不要重发**，不要尝试新奇偶技巧；可以只读运行
   `yt-hw sync --json` 对账，如果仍未决则停下报告，由用户核对。
-- **exit 1**：
-  - 若输出是 `{"ok": false, "error": {"type": "...", "message": "..."}}`，通常是配置、
-    文件格式或登录/会话错误；按 `message` 修正答案文件或告诉用户，不要提交。
-  - 若输出是 RunReport，表示本轮至少一题出错（如 fingerprint 过期或答案格式不合法）。
-    看 `actions` 中 `kind=error` 或 `decision`，对受影响的题重新取题/修正答案后，只补答
-    这些题；已经成功提交的题不要重复提交。
+
+**逐题失败/拒答的查法**：对带 `decision` 的未提交 action（auto 中逐题失败是
+`kind=skipped`，dry-run 中是 `kind=proposal`），先看 `decision.reason`。当
+`decision.reason == "not_ready"` 时，提案是 FAILED 或 REFUSED；直接读该 action 的
+`proposal_status`、`failure_reason`、`validation_issues`。需要更多上下文时，可以运行
+**只读**的 `yt-hw review list --json --limit 500`，按 `proposal_id` 找到 proposal，
+读取 `status`、`failure_reason`、`validation_issues`。`failed` 则重新 `questions`/
+修正受影响的题后再答；`refused` 只是拒答，向用户汇报即可，不要提交它。其他
+`decision.reason`（如已答对、次数耗尽）按 `decision.reason` 与 `message` 汇报，不要猜。
 
 被拒答（REFUSED）、失败或未覆盖的题不会提交。若仍有剩余机会且你已修正，可在下次
 `run` 中重新作答；已经答对的题不会再出现在 `questions --json`。
+
+`kind=blocked` 可能表示已发出的 POST 结果未定（不是“没提交”）；必须按 exit 3 的未决
+流程处理，绝不能重发。
 
 ## 安全边界（必须遵守）
 
@@ -143,3 +164,6 @@ yt-hw run --mode dry-run --solver agent --answers <临时答案文件> --json
 - 不要自行模拟 `yt-hw` 的提交、重试或确认逻辑。
 - 不要在没有用户明确“完成/提交”要求时运行会 POST 的 `run`。
 - 不要因为某个 `run` 的退出码非 0 就假设没有提交；总是读 JSON 的 `actions`。
+- 不要因为 `exit 0` 或 `errors=0` 就假设全部题已提交；逐条检查 `submitted` 与
+  未提交 action（auto 的 `skipped`、dry-run 的 `proposal`，尤其
+  `decision.reason == "not_ready"`）。

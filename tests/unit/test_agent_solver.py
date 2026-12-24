@@ -19,7 +19,7 @@ from yt_hw.application.usecases.run import RunService
 from yt_hw.bootstrap import build_context
 from yt_hw.config import load_config
 from yt_hw.domain.errors import ConfigError
-from yt_hw.domain.model.enums import ProposalStatus, RunMode
+from yt_hw.domain.model.enums import PolicyReason, ProposalStatus, RunMode
 from yt_hw.domain.model.problem import Problem
 from yt_hw.domain.model.proposal import PolicySettings, SolveRequest, SolverInfo
 
@@ -267,6 +267,8 @@ def test_agent_sheet_runs_through_existing_submit_pipeline(tmp_path: Path) -> No
         assert report.exit_code == 0
         assert report.submissions == 3
         assert report.correct == 3
+        assert report.skipped == 0
+        assert report.errors == 0
         assert [call["problem_id"] for call in gateway.submit_calls] == [
             "p-1001",
             "p-1002",
@@ -290,7 +292,19 @@ def test_mixed_agent_sheet_holds_low_confidence_and_blocks_stale_only(tmp_path: 
         assert [call["problem_id"] for call in gateway.submit_calls] == ["p-1001"]
         assert report.submissions == 1
         assert report.held == 1
+        assert report.skipped == 1
         assert report.errors == 0
+        assert report.exit_code == 2
+        assert "未提交 1" in report.summary
+        actions = {action.problem_id: action for action in report.actions}
+        assert actions["p-1002"].kind == "held"
+        assert actions["p-1002"].proposal_status is ProposalStatus.READY
+        assert actions["p-1003"].kind == "skipped"
+        assert actions["p-1003"].proposal_status is ProposalStatus.FAILED
+        assert actions["p-1003"].decision is not None
+        assert actions["p-1003"].decision.reason is PolicyReason.NOT_READY
+        assert actions["p-1003"].failure_reason is not None
+        assert "fingerprint" in actions["p-1003"].failure_reason
         assert store.list_unsettled_attempts() == []
         latest = {proposal.problem_id: proposal for proposal in store.list_proposals(30)}
         assert latest["p-1001"].status is ProposalStatus.READY
@@ -311,10 +325,68 @@ def test_invalid_answer_format_blocks_only_that_question(tmp_path: Path) -> None
         assert report.submissions == 2
         assert report.correct == 2
         assert report.errors == 0
+        assert report.skipped == 1
+        assert report.exit_code == 0
+        assert "未提交 1" in report.summary
+        actions = {action.problem_id: action for action in report.actions}
+        assert actions["p-1001"].kind == "submitted"
+        assert actions["p-1002"].kind == "skipped"
+        assert actions["p-1002"].proposal_status is ProposalStatus.FAILED
+        assert actions["p-1002"].decision is not None
+        assert actions["p-1002"].decision.reason is PolicyReason.NOT_READY
+        assert actions["p-1002"].validation_issues
+        assert actions["p-1003"].kind == "submitted"
         latest = {proposal.problem_id: proposal for proposal in store.list_proposals(30)}
         assert latest["p-1002"].status is ProposalStatus.FAILED
         assert latest["p-1002"].validation_issues
         assert latest["p-1003"].status is ProposalStatus.READY
+    finally:
+        store.close()
+
+
+def test_all_per_question_failures_exit_zero_with_skipped_actions(tmp_path: Path) -> None:
+    sheet = _sheet()
+    for index, entry in enumerate(sheet["answers"]):
+        entry["fingerprint"] = f"stale-{index}"
+    gateway, store, run_service = _run_agent_sheet(tmp_path, sheet)
+    try:
+        report = run_service.run(RunMode.AUTO)
+        assert report.exit_code == 0
+        assert report.submissions == 0
+        assert report.skipped == 3
+        assert report.errors == 0
+        assert report.held == 0
+        assert gateway.submit_calls == []
+        assert all(action.kind == "skipped" for action in report.actions)
+        assert all(action.proposal_status is ProposalStatus.FAILED for action in report.actions)
+        assert all(action.failure_reason for action in report.actions)
+        assert "未提交 3" in report.summary
+    finally:
+        store.close()
+
+
+def test_dry_run_reports_per_question_failure_as_not_ready_proposal(tmp_path: Path) -> None:
+    sheet = _sheet()
+    sheet["answers"][1]["answers"] = ["Z"]
+    gateway, store, run_service = _run_agent_sheet(tmp_path, sheet)
+    try:
+        report = run_service.run(RunMode.DRY_RUN)
+        assert report.exit_code == 0
+        assert report.submissions == 0
+        assert report.held == 0
+        assert report.skipped == 1
+        assert report.errors == 0
+        assert gateway.submit_calls == []
+        assert "跳过 1" in report.summary
+        actions = {action.problem_id: action for action in report.actions}
+        assert actions["p-1001"].kind == "proposal"
+        assert actions["p-1001"].decision is not None
+        assert actions["p-1001"].decision.reason is PolicyReason.READY
+        assert actions["p-1002"].kind == "proposal"
+        assert actions["p-1002"].decision is not None
+        assert actions["p-1002"].decision.reason is PolicyReason.NOT_READY
+        assert actions["p-1002"].proposal_status is ProposalStatus.FAILED
+        assert actions["p-1002"].validation_issues
     finally:
         store.close()
 

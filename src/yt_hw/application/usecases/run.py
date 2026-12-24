@@ -145,6 +145,9 @@ class RunService:
                             problem_id=proposal.problem_id,
                             kind="error",
                             proposal_id=proposal.id,
+                            proposal_status=proposal.status,
+                            failure_reason=proposal.failure_reason,
+                            validation_issues=tuple(proposal.validation_issues),
                             message="提案对应的题目或状态缺失",
                         )
                     )
@@ -202,6 +205,9 @@ class RunService:
                             problem_id=proposal.problem_id,
                             kind="error",
                             proposal_id=proposal.id,
+                            proposal_status=proposal.status,
+                            failure_reason=proposal.failure_reason,
+                            validation_issues=tuple(proposal.validation_issues),
                             message=str(exc),
                         )
                     )
@@ -291,6 +297,9 @@ class RunService:
                 problem_id=proposal.problem_id,
                 kind=kind,
                 proposal_id=proposal.id,
+                proposal_status=proposal.status,
+                failure_reason=proposal.failure_reason,
+                validation_issues=tuple(proposal.validation_issues),
                 answers=proposal.answers,
                 confidence=proposal.confidence,
                 decision=decision,
@@ -320,6 +329,9 @@ class RunService:
                 problem_id=proposal.problem_id,
                 kind=kind,
                 proposal_id=proposal.id,
+                proposal_status=proposal.status,
+                failure_reason=proposal.failure_reason,
+                validation_issues=tuple(proposal.validation_issues),
                 answers=proposal.answers,
                 confidence=proposal.confidence,
                 decision=decision,
@@ -372,6 +384,9 @@ class RunService:
                 problem_id=proposal.problem_id,
                 kind=kind,
                 proposal_id=proposal.id,
+                proposal_status=proposal.status,
+                failure_reason=proposal.failure_reason,
+                validation_issues=tuple(proposal.validation_issues),
                 answers=proposal.answers,
                 confidence=proposal.confidence,
                 decision=result.decision,
@@ -392,12 +407,13 @@ class RunService:
         if mode is RunMode.AUTO:
             text = (
                 f"auto 完成：提交 {counters['submissions']} 次，答对 {counters['correct']}，"
-                f"待确认 {counters['held']}，未决 {counters['unknown']}，错误 {counters['errors']}"
+                f"待确认 {counters['held']}，未提交 {counters['skipped']}，"
+                f"未决 {counters['unknown']}，错误 {counters['errors']}"
             )
         else:
             text = (
                 f"{mode.value} 完成：生成/检查 {counters['proposed']} "
-                f"项，待确认 {counters['held']}，未发送任何提交"
+                f"项，待确认 {counters['held']}，跳过 {counters['skipped']}，未发送任何提交"
             )
         if limit_reached:
             text += "；达到本轮提交上限"

@@ -9,7 +9,12 @@ from pydantic import Field
 from yt_hw.domain.model.attempt import AttemptRecord
 from yt_hw.domain.model.common import DomainModel
 from yt_hw.domain.model.course import CourseSummary
-from yt_hw.domain.model.enums import OutcomeClassification, QuestionType, RunMode
+from yt_hw.domain.model.enums import (
+    OutcomeClassification,
+    ProposalStatus,
+    QuestionType,
+    RunMode,
+)
 from yt_hw.domain.model.outcome import Outcome, OutcomeRow
 from yt_hw.domain.model.problem import Blank, Option, Problem
 from yt_hw.domain.model.proposal import AnswerProposal, PolicyDecision
@@ -72,6 +77,9 @@ class RunAction(DomainModel):
     kind: str
     message: str = ""
     proposal_id: str | None = None
+    proposal_status: ProposalStatus | None = None
+    failure_reason: str | None = None
+    validation_issues: tuple[str, ...] = ()
     answers: list[str] | None = None
     confidence: float | None = None
     decision: PolicyDecision | None = None

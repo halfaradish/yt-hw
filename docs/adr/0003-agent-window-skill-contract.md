@@ -29,7 +29,10 @@ Phase 0 的旧提交已用 revert 撤回。本 ADR 记录重新确定的最小�
 4. **逐题失败只影响该题。** 顶层结构错误（坏 JSON/schema/重复 ID）在运行前拒绝；
    fingerprint、格式、覆盖或条目字段问题仅使该题不可提交，同批其他合法题仍走现有
    `run` 语义。提交前仍通过 `ProposeService`、`decide_policy` 与
-   `SubmitAttemptService`，没有第二条 POST 路径。
+   `SubmitAttemptService`，没有第二条 POST 路径。逐题 FAILED/REFUSED 在 auto 中记
+   `kind=skipped`（dry-run 记 `proposal`）+ `decision.reason=not_ready`，增加 `skipped`，
+   不增加 `errors`、不改变退出码；action 带 `proposal_status`、`failure_reason`、
+   `validation_issues`，Agent 必须逐条检查。
 5. **提交节奏与人工闸门。** 用户要求完成作业时，Agent 可直接运行默认 auto 的 `run`；
    用户只要预览时使用 `--mode dry-run`。低置信度、最后机会和未决状态仍停下。Agent
    只能汇报 `proposal_id`、题目与原因，不能自行运行 `review edit/approve`。

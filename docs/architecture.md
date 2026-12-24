@@ -209,8 +209,14 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   `not_applied`。
 - CLI `sync` 重新 GET 所有非终态 attempt；`report` 只读本地账本；`review list` 展示
   最近提案和自动决策。
-- CLI 退出码：0 成功/无待办；1 本地错误或本轮有错误/需要修复；2 需人工（登录、验证、
-  低置信/最后机会待确认、命中提交上限）；3 存在未决提交，必须先 `sync` / 人工核对。
+- CLI 退出码：0 运行结束且无 `unknown`、`errors`、`held`、本轮上限（仍可能有逐题
+  `skipped` 的 FAILED/REFUSED）；1 运行级 `errors > 0` 或配置/文件级错误 JSON；
+  2 需人工（登录、验证、低置信/最后机会待确认、命中提交上限）；3 存在未决提交，必须
+  先 `sync` / 人工核对。
+- 逐题 FAILED/REFUSED **不是** `errors`：它们是 `not_ready` 提案，在 auto 的
+  `RunAction` 中是 `kind=skipped`（dry-run 是 `proposal`），不改变退出码。action 带
+  `proposal_status`、`failure_reason`、`validation_issues`，供 Agent 定位逐题原因；
+  `summary` 中的“未提交/跳过”数量只是摘要，不能替代逐 action 检查。
 
 ## 8. 已知边界
 
