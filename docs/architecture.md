@@ -10,6 +10,9 @@
 - 当前登录学生账号下，本人选择的一门课程中，待办列表里的**全客观题作业**
   （单选、多选、判断、填空）。
 - 查看题型、分值、作答次数与状态；生成可审计的答案提案；按明确策略提交并复核。
+- 独立的只读课程资料库（M1/M2/M3）：章节/叶子元数据、附件原件、在线课件 JSON/整页图/图片、
+  传统练习官方证据分类与离线复习、离线文本提取与检索、去 URL/签名的离线导出；没有提交或
+  答题能力。
 - 同一进程里完成；不依赖常驻守护进程、数据库服务或 Electron。
 
 明确不做：
@@ -57,6 +60,10 @@ login (headed, human QR)
        SubmitAttemptService            预写 prepared -> POST -> GET 复核
   -> Agent 窗口（skill 主控）          questions -> 自行解题 -> 严格答案单 -> run --solver agent
   -> sync (GET only)                    重新核对未决尝试；从不重新 POST
+  -> library sync (GET only)           课程签名/章节树/叶子资料/课件清单/传统练习 -> 原始 blob
+                                       -> 公开资源流式下载（无 Cookie、白名单、预算、哈希）
+  -> library practice / review           离线列传统练习、分类官方键与个人历史、复习查询
+  -> library extract / search / export   离线派生文本、字面检索、导出新目录
 ```
 
 ### 3.1 资源与证据
@@ -64,7 +71,9 @@ login (headed, human QR)
 - `blobs` 为内容寻址（SHA-256）的原始字节：作业 HTTP 原文、动态字体、题目图片、
   提交响应体。目录布局 `blobs/<前两位>/<sha256>`，写入为原子替换，读出时校验摘要。
 - SQLite 保存：settings、exercise/problems 当前版本、只追加的 snapshots、proposals、
-  confirmations、attempts、outcomes 与 events。打开时设置 WAL、foreign keys 与
+  confirmations、attempts、outcomes 与 events；schema v3 的独立 library_* 表包含
+  课程、章节、节点、资料、资源、文本文档、同步记录，以及传统练习当前视图、题目与只追加的
+  官方答案证据（见 8.4）。打开时设置 WAL、foreign keys 与
   `synchronous=FULL`；`PRAGMA user_version` 控制前向迁移，遇到更新版本会拒绝打开。
 - `snapshots`、`proposals`、`outcomes` 只追加（触发器保护），`Attempt` 可更新不可变字段
   之外只允许迁移到终态。`save_outcome` 与 attempt 置 `settled` 在同一事务里完成。
@@ -224,7 +233,79 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   `proposal_status`、`failure_reason`、`validation_issues`，供 Agent 定位逐题原因；
   `summary` 中的“未提交/跳过”数量只是摘要，不能替代逐 action 检查。
 
-## 8. 已知边界
+## 8. 只读课程资料库（M1/M2/M3）
+
+### 8.1 边界与数据流
+
+- `LibraryService` 只依赖 `application.ports.library` 的 `LibraryGateway`、`LibraryStore`、
+  `ResourceFetcher`、`ContentExtractor`、`Clock`。`YuketangLibraryGateway` 只发 GET 读取
+  课程/动态签名/章节/叶子资料/封面元数据/detlist/传统练习，不导入或调用作业提交网关。
+- `LazyLibraryGateway` 只在第一次网络方法时创建浏览器网关：`library list`、`practice`、
+  `review`、`extract`、`search`、`export` 不启动 Chrome、不联网；只有 `sync`（及课程解析）
+  访问登录会话。
+- `sync` 先取课程详情中的当前 `course_sign` 再请求章节；按 `course_chapter/order` 保持章节与
+  兄弟顺序递归保存分组、叶子与原始节点 JSON，不丢弃未知 `leaf_type`。重同步把旧行标
+  `is_current=0`，按稳定 ID upsert 当前行；历史行不立即删除。每章即使为空也保留。
+- 只对当前叶子请求 `leaf_info`，原文进 blob 且哈希写入节点。附件型 / 在线课件型生成
+  `library_materials` 与资源计划；传统练习叶子另外只用 GET 读取练习列表，原文进 blob，
+  离线分类后写独立的 `library_exercises` / `library_exercise_problems` /
+  `library_answer_evidence`，不进入资料材料表或作业表。旧考试、课堂活动、未知类型只保留
+  目录元数据。单叶/单资源/单练习失败记录错误码并继续其它资源；登录/会话失败终止。
+
+### 8.2 原件、资源与 URL 边界
+
+- 中间表与 JSON 输出不保存资源 URL：领域模型的源 URL 字段 `exclude=True`；持久化和清单
+  只保存源主机分类、URL 的 SHA-256 指纹、状态、内容 blob 哈希/大小/媒体类型。原始响应
+  （含临时媒体 `auth_key`、`playurl`）仅作为本机内容寻址原件保存在 `blobs/`。
+- 公开资源下载器每次 `sync` 复用一个**无 Cookie** 的 HTTP 客户端。仅接受 HTTPS 且无
+  userinfo；主机按 `attachment_file/page_cover/image/media` 角色白名单；每一跳重定向
+  重新校验主机，最多 5 次；不把任意 URL 变成开放代理。响应流按块计数，`Content-Length`
+  与实际长度须一致；分块经 `FileBlobStore.put_stream` 写入同目录临时文件，计算哈希并
+  fsync 后原子发布。异常清理临时文件，不留下半成品 blob/资产状态。
+- 每次同步有单文件（图片还受更小上限）、总字节和尝试次数预算。某资源超限或被延期时
+  记录 `deferred` + 错误码；下次同步可继续，已 `ready` 且来源指纹一致的资源直接复用，
+  不重复下载/计数。内嵌媒体只登记状态 `deferred`/`media_deferred_m4`，不请求 CDN。
+- 附件/在线课件的原始响应哈希是 `raw_sha`；另有去除临时签名 URL 后的规范化内容
+  `content_sha`。仅带签名的媒体地址轮换导致原始字节变化时，复用已就绪资源与已有文本。
+  新资源下载成功或规范化内容改变时，旧派生文本与搜索命中立即失效，必须离线重新提取。
+
+### 8.3 文本派生、检索与导出
+
+- `library_documents` 按资料/资源/页序保存规范化文本片段及定位（附件 `slide:N`、
+  在线课件 `page:N`）、页码、提取器版本与文本 SHA-256。提取版本为 `library-docs-v1`。
+  `.pptx` 解析 OOXML 关系顺序与 DrawingML `a:t`（合并 run、按段换行），设有 ZIP 条目、
+  单部件与总 XML 大小上限并拒绝路径逃逸；旧 `.ppt` 用有界 CFB/FAT/迷你流解析旧文本
+  原子记录，属尽力而为、不保真版式；在线课件递归嵌套形状的段落并合并文本 run；其它
+  格式/损坏原件记录 `unsupported`/`failed`，不伪装成功。
+- `library_extract` 成功后再进 `library_search` 做离线字面子串匹配（ASCII 不区分大小写），
+  给出资料/定位/页码/片段/文本哈希。`library_export` 自动完成必要提取，只写入一个不存在
+  的目标目录：先写同父目录临时目录，完成后原子改名；拒绝已有目录/symlink、失败清理。
+- 导出清单只含规范化状态/哈希/相对路径，不含签名 URL 或原始课件 JSON 中的临时媒体地址；
+  附件原件与整页图/图片按安全文件名复制，文本以 `text.md`/`slides.json` 和本地相对链接
+  组织。存在传统练习时另写 `practice/review.json` 与 `practice/review.md`，`manifest.practice`
+  记录路径和计数。导出内容是课程方的不可信数据，不是可执行脚本；skill 明确要求只当资料
+  阅读/引用。
+
+### 8.4 传统练习官方证据、复习查询与隔离
+
+- `classify_official_key` 是纯领域规则，接口不接收个人 `my_answer(s)`。仅 Judgement/
+  SingleChoice 的 `user.answer` 或 FillBlank 的完整 `user.answers` 可在明确状态形成
+  `available_correct` / `available_revealed_exhausted`；错误且尚有次数、隐藏、未作答、
+  载荷异常、主观或未验证题型都有独立状态且 `official_key=null`。`count=-1` 是“无有限
+  次数上限”标记，规范为 `max_attempts=null`，不构造有限耗尽证据。
+- `LibraryExerciseProblem` 将 `official_key` / `official_evidence_id` 与
+  `attempt_history` 分字段；历史只规范化 `my_answer` / `my_answers` 的已知选择/填空/
+  主观文本与反馈，不复制未知个人结构。SQLite 的当前题视图可随同步替换，官方证据表只
+  追加并由触发器拒绝 UPDATE/DELETE；证据 ID 绑定练习、题目、状态、键载荷与提取器版本。
+- `OfflineLibraryExtractor.parse_exercise` 只做离线 JSON 规范化与有界 HTML 纯文本预览：
+  去除标签/URL 属性，图片记 `[图片]`、密文字体 span 记 `[动态字体]`；M3 不下载或解码
+  字体/题干图片，原文保留于本机 blob。预览、历史、官方键与报告都不保存源 URL。
+- `LibraryService.practice` / `review` 纯离线查询当前节点范围内的练习；`review` 可按
+  练习 ID/节点 ID/练习键、题型、仅可复习官方键与关键词过滤。关键词只匹配标题、预览、
+  选项、题型与官方答案文本，不匹配个人历史。返回的 `official_key` 与 `attempt_history`
+  明确分开；不调用网关、求解器、策略或提交路径。
+
+## 9. 已知边界
 
 - 平台接口与页面由第三方控制，v0.1 只覆盖已实测的单一部署与全客观题型；接口变化会
   以明确错误或停止响应呈现，不会静默提交。

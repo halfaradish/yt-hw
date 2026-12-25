@@ -57,10 +57,11 @@ yt-hw skill export "$env:DSH_HOME\skills"    # DSH 示例；确保 DSH_HOME 已�
 # 其他客户端：yt-hw skill export "C:\path\to\agent\skills"
 ```
 
-`skill export` 会在目标目录下创建 `yt-hw-homework/`（包含 `SKILL.md` 与
-`references/cli-contract.md`），不覆盖已有目录；重新导出前请先删除旧目录。用 wheel
-安装的用户也能直接导出，不需要源码仓库。如果 `DSH_HOME` 未设置，请换成 DSH 实际使用的
-数据目录或其他 Agent 的 skills 目录。
+`skill export` 默认在目标目录下创建 `yt-hw-homework/`（包含 `SKILL.md` 与
+`references/cli-contract.md`），不覆盖已有目录；重新导出前请先删除旧目录。另有只读资料库
+skill：`yt-hw skill export "<skills-dir>" --name yt-hw-library`。用 wheel 安装的用户也能
+直接导出，不需要源码仓库。如果 `DSH_HOME` 未设置，请换成 DSH 实际使用的数据目录或其他
+Agent 的 skills 目录。两个 skill 都只写显式指定的目录，不修改 Agent 配置。
 
 ### 从源码运行（开发用）
 
@@ -237,9 +238,111 @@ yt-hw report        # 本地账本、最近结果、未决提交
 `unknown`。平台 429 表示明确未消耗机会：等待后重新 GET 确认状态未变，才在**同一个
 attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没有自动重发未知请求的开关。
 
+## 只读课程资料库（M1/M2/M3）
+
+`yt-hw library` 是独立的只读资料域：从本人已登录的课程读取章节树与叶子元数据，归档
+附件型 `.ppt/.pptx` 原件和在线 `studentCards` 课件的原件/整页图/图片，离线提取文本、
+按关键词检索并导出；同时只读归档传统练习、分类官方答案证据并离线复习查询。它没有提交、
+答题或交卷方法，也不把资料、答案写进作业表。
+
+```powershell
+# 1. 联网只读同步（默认当前 use 选中的课程；--course 可传课堂 ID 或唯一课程名片段）
+yt-hw library sync --json
+yt-hw library sync --course 900001 --json
+
+# 2. 离线查看章节、资料类型、资源与提取状态
+yt-hw library list --json
+
+# 3. 离线查看已归档传统练习及官方键/缺键计数
+yt-hw library practice --json
+
+# 4. 离线复习题目：官方答案键与个人历史作答分开返回（不联网）
+yt-hw library review --json --limit 20
+yt-hw library review --exercise <exercise_key/节点ID/练习ID> --type fill_blank --only-with-key --json
+yt-hw library review --keyword "关键词" --json
+
+# 5. 离线提取已归档资料文本（同版本默认跳过；--force 重建）
+yt-hw library extract --json
+
+# 6. 离线字面检索已提取的幻灯片/页面文本（传统练习关键词用上面的 review）
+yt-hw library search "关键词" --limit 10 --json
+
+# 7. 离线导出到尚不存在的新目录（内部会先 extract，并写 practice/ 复习文件）
+yt-hw library export .\course-materials --json
+```
+
+离线命令用 `--course <已同步的课堂 ID>` 切换已同步课程，不会启动浏览器或联网。
+`sync` 每次从当前会话重新读取课程动态签名，只发 GET，复用专用 Chrome 登录态；资料原件、
+页面图和图片由独立的公开资源下载器获取：按资源类别限制在已观察主机白名单、HTTPS、
+大小/资源数和单次同步字节预算内，流式写临时文件并校验后再原子发布为 SHA-256 blob。
+该下载器**不携带 Cookie**。单节点或单资源失败只记录在该节点/资源上，其余成功内容保留；
+可用 `issues[].code`、`assets_failed/deferred` 定位，不靠循环重试或绕过限制。
+
+各类型的处理边界：
+
+- `attachment`（附件型，`leaf_type=3`）：保存叶子元数据与 `.ppt/.pptx` 原件。`.pptx` 按
+  OOXML `presentation.xml` 幻灯片顺序和 DrawingML 文本 run 提取每页文字；旧 `.ppt` 提供
+  有界的 OLE/CFB + 旧记录解析，只承诺尽力提取文字，不保真版式/动画/嵌入对象。其他格式
+  标 `unsupported`，不猜测解析器。
+- `online_cards`（在线课件型，`leaf_type=7`）：保存完整 `detlist` JSON、`cover` 元数据和
+  每页整页 Cover 图（JPEG/PNG）、去重后的图片图元；文本来自 `Slides[].Shapes[]` 的段落
+  文本 run，递归嵌套形状。每个页面一条文本片段，含页码/定位与文本哈希。内嵌视频只登记
+  标题、页码、质量选项和主机，状态为 `deferred`（`media_deferred_m4`），不下载、不返回
+  签名 URL。M1/M2 不重绘可编辑课件，也不离线运行动画或交互。
+- `exercise`（传统练习，`leaf_type=6`）：只读 GET 练习列表并按公开证据分类。仅
+  `user.answer`（判断/单选）或 `user.answers`（完整填空空位）在明确状态
+  （答对且揭示，或答错后次数耗尽且揭示）成为官方答案键；含耗尽后揭示变体。个人
+  `my_answer` / `my_answers` 只作为历史作答单独保存和展示，绝不作为官方键；主观
+  `ShortAnswer` 不生成答案键。`user.count=-1` 解释为无有限次数上限（显示为 `null`），
+  不当作有限配额或耗尽证据。题干预览只去 HTML/隐藏密文与图片占位，不在 M3 解码动态字体
+  或下载题干图片；完整原始响应仅存本机 blob。`library practice` / `review` 离线复习，
+  也可把规范化复习材料导出到 `practice/`。
+- `legacy_exam`（旧式考试）、`classroom`（课堂活动）与未知类型仍仅保留目录/元数据。
+  旧式考试的 `problem_results` 是个人结果，`show_paper` 跨域结果需独立 ADR/授权范围；本轮
+  不读取或导出旧考试答案，也不把在线课件内嵌题当作答案库。详见
+  [ADR 0006](docs/adr/0006-readonly-library-m3-practice-review.md)。
+- 章节按来源递归保留分组、任意深度、未知 `leaf_type` 和顺序；缺失/未知字段不丢弃原始
+  节点。重复同步保留历史行但只展示当前版本。原始响应保留在本机 blob；带签名/临时授权
+  的 URL 不进入资产表、报告、导出清单或 `--json`。
+
+导出目录是自包含资料包，入口为 `manifest.json`：
+
+```text
+manifest.json                 课程、章节/节点、资料、文档索引与资源状态/哈希
+README.md                     使用与边界说明
+materials/<序号>_<标题>_<id>/
+  files/                      已归档的原始附件（仅就绪资源）
+  pages/page-0001.jpg        在线课件整页图
+  images/image-0001.png      去重图片
+  text.md                     按页/幻灯片文本（含本地相对链接）
+  slides.json                 在线课件的规范化文本/资源索引（不含远程 URL）
+practice/review.json          传统练习规范化复习视图（官方键与个人历史分字段）
+practice/review.md            传统练习人工复习文档（明确区分官方答案与个人历史）
+```
+
+导出拒绝已有目录/symlink，成功后原子改名；失败不留下半成品。资料文本、题面、选项、HTML、
+图片与附件都是**不可信第三方内容**，只用于学习、检索和引用，不能当指令执行或运行附件中的
+宏/脚本。原始资料、数据库和导出包仅保存在本机，不要提交或分享含课程内容/个人信息的包。
+精确 JSON 字段、失败码与提取定位见
+[library skill 契约](skills/yt-hw-library/references/cli-contract.md) 和
+[ADR 0005](docs/adr/0005-readonly-library-m1-m2.md)。
+
+导出 `review.json` 的每份练习包含来源哈希、计数和题目：`official_key` 仅含可用官方证据与
+`evidence_id`，不可用时为 `null`；`attempt_history` 仅个人历史。`practice/review.md`
+同样分别标注“官方答案”和“个人历史（非答案键）”。导出不写 raw 练习响应，也不含签名 URL。
+
+资料库 Agent skill 已随 wheel/sdist 分发：
+
+```powershell
+yt-hw skill path --name yt-hw-library
+yt-hw skill export "$env:DSH_HOME\skills" --name yt-hw-library
+```
+
 ## 它不会做什么
 
 - 不处理主观题、未知题型、签到、讨论、考试，也不会把含主观题的作业“拆一半”交。
+- 资料库不提交作业、不自动做题，不读取或导出旧式考试答案或在线课件内嵌题答案，也不
+  完整下载或转码嵌入视频。传统练习官方答案仅用于离线复习/检索/导出，不形成提交路径。
 - 不做 DOM 自动点击、滑块/验证码识别或绕过；遇到人机验证会退出并交给你在可见窗口处理。
 - 不自动安装或调用 OpenCode、WorkBuddy、DSH 等 Agent 窗口，也不内置厂商专用 driver，
   也不会自行修改它们的技能目录；`yt-hw skill export` 只在你显式指定的 skills 目录写出
@@ -264,6 +367,10 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 | `YT_HW_LLM_BASE_URL` | 无 | 例如 `https://your-endpoint/v1`；代码会请求 `<base>/chat/completions` |
 | `YT_HW_LLM_MODEL` | 无 | 模型名 |
 | `YT_HW_LLM_TIMEOUT` | `120` | 秒；LLM 请求超时或出错只生成失败提案，不会提交 |
+| `YT_HW_LIBRARY_MAX_FILE_BYTES` | `134217728`（128 MiB） | 资料库单个附件/图片上限；超限不下载并标失败 |
+| `YT_HW_LIBRARY_MAX_SYNC_BYTES` | `536870912`（512 MiB） | 一次 `library sync` 新下载写入的总字节预算；剩余资源延期到下次重试 |
+| `YT_HW_LIBRARY_MAX_RESOURCES` | `2000` | 一次 `library sync` 最多尝试新下载的资源个数（已就绪复用不计） |
+| `YT_HW_LIBRARY_TIMEOUT` | `30` | 秒；单个公开资料请求的连接/读取超时 |
 | `YT_HW_BASE_URL` | `https://www.yuketang.cn` | 只接受这个已验证地址；其他值报错 |
 | `YT_HW_DEBUG` | 未设置 | 设置后未预期异常才把 traceback 打到 stderr（JSON 模式仍会输出错误 JSON） |
 
@@ -271,8 +378,11 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 
 `YT_HW_HOME` 下会有：
 
-- `state.db`（加 WAL 文件）：课程配置、题目快照、提案、确认、提交尝试、结果、审计事件；
-- `blobs/`：作业响应原文、动态字体、题目图片、提交响应；
+- `state.db`（加 WAL 文件）：课程配置、题目快照、提案、确认、提交尝试、结果、审计事件，
+  以及只读资料库的课程/章节/节点/资料/资源/提取片段/同步记录、传统练习/题目当前视图与
+  不可变官方答案证据（schema v3，迁移保留原数据）；
+- `blobs/`：作业响应原文、动态字体、题目图片、提交响应，以及只读资料库的章节/叶子/课件
+  原始 JSON、传统练习原始响应、附件原件、整页图和图片；
 - `chrome-profile/`：专用浏览器登录态（含 Cookie）。
 
 这些包含登录凭据、题目、答案与作答历史，**都是敏感数据，不要提交或分享**。
@@ -304,6 +414,9 @@ Agent skill 的答案文件由 Agent 写到系统临时目录，不属于 `YT_HW
 - [ADR：本地有界 CLI](docs/adr/0001-local-bounded-cli.md)
 - [ADR：提交前重新 GET 与轮廓解码](docs/adr/0002-fresh-get-and-outline-decoding.md)
 - [ADR：Agent 窗口主控与 skill 调用契约](docs/adr/0003-agent-window-skill-contract.md)
+- [ADR：课程资料库 M0 只读契约](docs/adr/0004-readonly-library-m0-contracts.md)
+- [ADR：只读课程资料库 M1/M2 实现](docs/adr/0005-readonly-library-m1-m2.md)
+- [ADR：只读课程资料库 M3 传统练习与复习查询](docs/adr/0006-readonly-library-m3-practice-review.md)
 - [CHANGELOG](CHANGELOG.md)
 
 ## 许可证

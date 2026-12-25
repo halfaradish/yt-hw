@@ -29,7 +29,7 @@ uv run lint-imports
 
 ```powershell
 uv build
-uv run python -c "import zipfile,pathlib; z=zipfile.ZipFile(next(pathlib.Path('dist').glob('*.whl'))); print([n for n in z.namelist() if 'skills/yt-hw-homework/' in n])"
+uv run python -c "import zipfile,pathlib; z=zipfile.ZipFile(next(pathlib.Path('dist').glob('*.whl'))); print([n for n in z.namelist() if '/skills/yt-hw-' in n])"
 ```
 
 ## 目录
@@ -39,16 +39,21 @@ src/yt_hw/
   config.py                环境变量读取与部署 host 校验
   domain/                  值对象、规则；不得 import 任何 I/O
     model/                 Pydantic v2 冻结值对象
-    rules/                 answer_format / policy / outcome / fingerprint
+    rules/                 answer_format / policy / outcome / fingerprint / library 白名单与提取版本
   application/
     ports/                 BlobStore / StateStore / YuketangGateway / AnswerSolver / Clock / Sleeper
+                           library: 只读 LibraryGateway / LibraryStore / ResourceFetcher / ContentExtractor
     usecases/              course / planning / ingest / questions / propose / review / submit / reconcile / run / report
+                           library (同步、目录、传统练习分类/复习、离线提取/检索/导出)
     results.py             CLI/JSON 边界 DTO
   adapters/
     font/                  Noto 轮廓索引 + 密文字体解码
-    yuketang/              BrowserSession、HTML/JSON normalize、payload、YuketangClient
-    storage/               FileBlobStore、SqliteStateStore、迁移与触发器
+    yuketang/              BrowserSession、normalize、YuketangClient；只读 LibraryGateway/懒加载包装/资料解析
+    storage/               FileBlobStore（流式写入）、SqliteStateStore、SqliteLibraryStore、迁移与触发器
     solver/                ManualSolver、AgentAnswerSolver、OpenAICompatibleSolver
+    library_download.py    无 Cookie 公开资源流式 GET（角色主机白名单/重定向/预算/哈希）
+    library_extract.py     OOXML PPTX、旧 CFB/PPT 记录与在线课件 JSON 文本提取
+    library_exercise.py    传统练习官方字段/状态分类、证据与个人历史规范化（纯离线）
     skill_bundle.py        定位随包分发的 skill、导出到 Agent skills 目录
     system/ http.py        时钟/睡眠、公开资源下载
   prompts/solve_v1.md       LLM 系统提示（版本化）
@@ -56,11 +61,14 @@ src/yt_hw/
   interfaces/cli/main.py   Typer CLI
 tests/
   factories.py, fakes.py   合成数据/内存网关/求解器
+  library_samples.py       合成 PPTX/OLE 流构造器（不含真实课件）
+  library_exercise_samples.py 合成传统练习响应（官方答案/个人尝试/密文与 URL 哨兵）
   contract/                normalize 与 client 契约，全部合成数据
   unit/                    domain、存储、字体、求解器、用案例、CLI
   fixtures/fonts/          OFL 来源的 10 个字形小字体（密文轮换）
 scripts/build_outline_index.py
-skills/yt-hw-homework/    主控 Agent 的 skill（SKILL.md + references/cli-contract.md）
+skills/yt-hw-homework/    主控 Agent 的作业 skill（SKILL.md + references/cli-contract.md）
+skills/yt-hw-library/     只读资料库 skill（同步→复习/提取/检索/导出，不提交作业）
 ```
 
 ## 修改时的约定
@@ -76,12 +84,21 @@ skills/yt-hw-homework/    主控 Agent 的 skill（SKILL.md + references/cli-con
 - CLI 面向用户的说明保持中文；JSON 键、枚举值、事件名保持英文。
 - `questions --json`、`--solver agent` 的字段、错误语义与 `skills/yt-hw-homework/`
   中的契约参考必须同步更新；修改 skill 时不要引入新的提交路径或任务存储。
-- skill 的唯一源码在 `skills/yt-hw-homework/`。`pyproject.toml` 的 wheel
-  `force-include` 把它打包到 `yt_hw/skills/yt-hw-homework/`，sdist 也包含
+- skill 的唯一源码在 `skills/yt-hw-homework/` 与 `skills/yt-hw-library/`。
+  `pyproject.toml` 的 wheel `force-include` 分别打包到 `yt_hw/skills/<name>/`，sdist 也包含
   `skills/`；`skill_bundle.py` 优先读安装包内副本（源码运行回退到仓库目录）。
-  因此 wheel 安装的用户可用 `yt-hw skill path` / `yt-hw skill export <skills-dir>`
-  获取 skill，不必依赖仓库；改 skill 后务必检查 wheel 内容。导出绝不覆盖已有目录，
-  也不自动改 Agent 配置。
+  因此 wheel 安装的用户可用 `yt-hw skill path [--name <name>]` /
+  `yt-hw skill export <skills-dir> [--name <name>]` 获取 skill，不必依赖仓库；默认
+  `--name` 仍为 `yt-hw-homework`。改 skill 后务必检查 wheel 内容。导出绝不覆盖已有
+  目录，也不自动改 Agent 配置。
+- 资料库是独立只读用例域：`LibraryGateway` 只能读，不得复用或暴露作业提交方法；新增
+  资源类别须先在 `domain/rules/library.py` 显式列出白名单和预算。离线命令通过
+  `LazyLibraryGateway` 保证不实例化浏览器。提取器版本变化要同步 bump
+  `LIBRARY_DOCUMENT_VERSION`（资料文本）或 `LIBRARY_EXERCISE_VERSION`（传统练习复习）并更新
+  `skills/yt-hw-library/references/cli-contract.md`；个人 `my_answer(s)` 永不传给官方键
+  分类纯函数，官方证据表只追加，`library_answer_evidence` 的 UPDATE/DELETE 由触发器拒绝。
+  新增或修改官方状态/题型规则时先补纯函数矩阵与合成响应规范化测试；
+  不要把签名 URL、真实课程 ID 或原始响应放进夹具/清单/测试快照。
 - 真实浏览器探测用临时 `YT_HW_HOME` 和本机已有的登录态副本；结束即删，不写入仓库，
   也不要把原始响应贴进 issue/日志。
 
@@ -101,8 +118,10 @@ uv run python scripts/build_outline_index.py --font .\NotoSansSC[wght].ttf
 默认 `YT_HW_HOME` 使用 platformdirs 的用户数据目录（Windows 为
 `%LOCALAPPDATA%\yt-hw`）。其中：
 
-- `state.db`（SQLite，WAL 文件也在）：状态、提案、确认、尝试、结果、events
-- `blobs/`：内容寻址的作业原文、字体、图片与提交响应
+- `state.db`（SQLite，WAL 文件也在）：状态、提案、确认、尝试、结果、events；以及
+  `library_*` 章节/资料/资源/派生文本/同步记录、传统练习当前视图与不可变官方答案证据
+- `blobs/`：内容寻址的作业原文、字体、图片与提交响应；资料库原始响应、传统练习响应、
+  课件原件、整页图/图片
 - `chrome-profile/`：专用浏览器 profile（含登录 Cookie）
 
 这些都属于个人敏感数据，`.gitignore` 只做最低限度防误提交；发布前务必检查
