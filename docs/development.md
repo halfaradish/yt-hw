@@ -7,6 +7,11 @@
 - Google Chrome，或把 `YT_HW_BROWSER_CHANNEL` 设置为实际已安装的 Playwright channel
   （例如 `msedge`）
 
+面向使用者的全局安装（`uv tool` / `pipx`）和升级见
+[CLI 参考](cli.md#安装与升级)；本节只说明源码开发环境。用户使用说明在
+[README](../README.md)，全部命令见 [CLI 参考](cli.md)，资料库见
+[课程资料库](library.md)。
+
 ```powershell
 uv sync --locked
 uv run yt-hw --help
