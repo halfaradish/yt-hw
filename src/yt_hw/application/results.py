@@ -15,6 +15,18 @@ from yt_hw.domain.model.enums import (
     QuestionType,
     RunMode,
 )
+from yt_hw.domain.model.library import (
+    LibraryAnswerKeyStatus,
+    LibraryAttemptHistory,
+    LibraryExercise,
+    LibraryExerciseBlank,
+    LibraryExerciseOption,
+    LibraryExtractionStatus,
+    LibraryMaterialKind,
+    LibraryNodeKind,
+    LibraryOfficialKey,
+    LibraryProblemType,
+)
 from yt_hw.domain.model.outcome import Outcome, OutcomeRow
 from yt_hw.domain.model.problem import Blank, Option, Problem
 from yt_hw.domain.model.proposal import AnswerProposal, PolicyDecision
@@ -158,3 +170,184 @@ class QuestionAssignment(DomainModel):
     title: str
     deadline: datetime | None = None
     questions: tuple[QuestionView, ...] = ()
+
+
+class LibraryIssue(DomainModel):
+    node_id: str | None = None
+    material_id: str | None = None
+    asset_id: str | None = None
+    code: str
+
+
+class LibrarySyncReport(DomainModel):
+    run_id: str
+    course: CourseSummary
+    synced_at: datetime
+    chapters: int = 0
+    nodes: int = 0
+    groups: int = 0
+    leaves: int = 0
+    leaf_metadata_ok: int = 0
+    leaf_metadata_failed: int = 0
+    materials: int = 0
+    attachment_materials: int = 0
+    card_materials: int = 0
+    card_pages: int = 0
+    assets_ready: int = 0
+    assets_failed: int = 0
+    assets_deferred: int = 0
+    assets_pending: int = 0
+    downloaded_assets: int = 0
+    reused_assets: int = 0
+    downloaded_bytes: int = 0
+    practice_exercises: int = 0
+    practice_failed: int = 0
+    practice_problems: int = 0
+    practice_objective: int = 0
+    practice_official_keys: int = 0
+    practice_revealed_keys: int = 0
+    practice_missing_keys: int = 0
+    practice_subjective: int = 0
+    practice_unknown: int = 0
+    practice_malformed_keys: int = 0
+    issues: tuple[LibraryIssue, ...] = ()
+
+
+class LibraryNodeView(DomainModel):
+    node_id: str
+    parent_id: str | None = None
+    chapter_id: str
+    position: int
+    depth: int
+    title: str
+    kind: LibraryNodeKind
+    leaf_type: int | None = None
+    leafinfo_id: str | None = None
+    leaf_info_error: str | None = None
+    material_id: str | None = None
+    material_kind: LibraryMaterialKind | None = None
+    page_count: int | None = None
+    assets_ready: int = 0
+    assets_failed: int = 0
+    assets_deferred: int = 0
+    extraction_status: LibraryExtractionStatus | None = None
+    exercise_key: str | None = None
+    practice_problem_count: int | None = None
+    practice_official_keys: int | None = None
+    practice_revealed_keys: int | None = None
+    practice_missing_keys: int | None = None
+
+
+class LibraryChapterView(DomainModel):
+    chapter_id: str
+    title: str
+    position: int
+    nodes: tuple[LibraryNodeView, ...] = ()
+
+
+class LibraryCatalog(DomainModel):
+    course: CourseSummary
+    synced_at: datetime | None = None
+    chapters: tuple[LibraryChapterView, ...] = ()
+    materials: int = 0
+    assets_ready: int = 0
+    assets_failed: int = 0
+    assets_deferred: int = 0
+    practice_exercises: int = 0
+    practice_problems: int = 0
+    practice_official_keys: int = 0
+    practice_revealed_keys: int = 0
+
+
+class LibraryExtractionReport(DomainModel):
+    classroom_id: str
+    materials: int = 0
+    extracted: int = 0
+    partial: int = 0
+    unsupported: int = 0
+    failed: int = 0
+    skipped: int = 0
+    not_run: int = 0
+    documents: int = 0
+    issues: tuple[LibraryIssue, ...] = ()
+
+
+class LibrarySearchHit(DomainModel):
+    material_id: str
+    node_id: str
+    title: str
+    kind: LibraryMaterialKind
+    locator: str
+    page_number: int | None = None
+    snippet: str
+    text_sha: str
+
+
+class LibrarySearchReport(DomainModel):
+    classroom_id: str
+    query: str
+    matched_documents: int = 0
+    hits: tuple[LibrarySearchHit, ...] = ()
+
+
+class LibraryExportReport(DomainModel):
+    classroom_id: str
+    destination: str
+    manifest_path: str
+    materials: int = 0
+    assets_copied: int = 0
+    documents: int = 0
+    bytes_copied: int = 0
+    extraction: LibraryExtractionReport | None = None
+    practice_exercises: int = 0
+    practice_problems: int = 0
+    practice_official_keys: int = 0
+
+
+class LibraryPracticeReport(DomainModel):
+    """Offline list of archived traditional exercises; no network calls."""
+
+    classroom_id: str
+    exercises: tuple[LibraryExercise, ...] = ()
+
+
+class LibraryReviewItem(DomainModel):
+    """One practice problem with official key and personal history kept separate."""
+
+    exercise_key: str
+    node_id: str
+    exercise_id: str
+    exercise_title: str
+    problem_id: str
+    ordinal: int
+    problem_index: int
+    problem_type: LibraryProblemType
+    raw_type: str | None = None
+    type_text: str
+    score: float | None = None
+    prompt: str = ""
+    options: tuple[LibraryExerciseOption, ...] = ()
+    blanks: tuple[LibraryExerciseBlank, ...] = ()
+    max_attempts: int | None = None
+    attempts_used: int | None = None
+    is_right: bool | None = None
+    is_show_answer: bool | None = None
+    answer_status: LibraryAnswerKeyStatus
+    official_key: LibraryOfficialKey | None = None
+    official_evidence_id: str | None = None
+    attempt_history: LibraryAttemptHistory = Field(default_factory=LibraryAttemptHistory)
+
+
+class LibraryReviewReport(DomainModel):
+    classroom_id: str
+    exercise_filter: str | None = None
+    problem_type: LibraryProblemType | None = None
+    keyword: str | None = None
+    only_with_key: bool = False
+    exercises_considered: int = 0
+    matched_problems: int = 0
+    keys_available: int = 0
+    revealed_keys: int = 0
+    missing_keys: int = 0
+    subjective_or_unknown: int = 0
+    items: tuple[LibraryReviewItem, ...] = ()

@@ -9,35 +9,45 @@ from pathlib import Path
 from yt_hw.domain.errors import ConfigError
 
 SKILL_NAME = "yt-hw-homework"
+LIBRARY_SKILL_NAME = "yt-hw-library"
+SKILL_NAMES = frozenset({SKILL_NAME, LIBRARY_SKILL_NAME})
 
 
 class SkillBundleError(ConfigError):
     """The bundled skill is missing or could not be exported safely."""
 
 
-def bundled_skill_dir() -> Path:
+def _validate_name(name: str) -> None:
+    if name not in SKILL_NAMES:
+        allowed = "、".join(sorted(SKILL_NAMES))
+        raise SkillBundleError(f"未知的内置 skill：{name!r}；可选：{allowed}")
+
+
+def bundled_skill_dir(name: str = SKILL_NAME) -> Path:
     """Return the installed package's skill copy, or the checkout's fallback."""
 
+    _validate_name(name)
     package_root = Path(__file__).resolve().parent.parent
-    packaged = package_root / "skills" / SKILL_NAME
+    packaged = package_root / "skills" / name
     if (packaged / "SKILL.md").is_file():
         return packaged
-    checkout = package_root.parents[1] / "skills" / SKILL_NAME
+    checkout = package_root.parents[1] / "skills" / name
     if (checkout / "SKILL.md").is_file():
         return checkout
-    raise SkillBundleError(f"当前安装缺少内置 Agent skill {SKILL_NAME}；请重新安装 yt-hw")
+    raise SkillBundleError(f"当前安装缺少内置 Agent skill {name}；请重新安装 yt-hw")
 
 
-def export_bundled_skill(destination: Path) -> Path:
-    """Copy the bundled skill into ``destination / yt-hw-homework``.
+def export_bundled_skill(destination: Path, name: str = SKILL_NAME) -> Path:
+    """Copy the bundled skill into ``destination / <skill-name>``.
 
     ``destination`` is the Agent's skills directory (created if absent). Existing
     targets are never overwritten; partial copies are removed on failure.
     """
 
-    source = bundled_skill_dir()
+    _validate_name(name)
+    source = bundled_skill_dir(name)
     root = Path(destination).expanduser().resolve()
-    target = root / SKILL_NAME
+    target = root / name
     if root.exists() and not root.is_dir():
         raise SkillBundleError(f"skill 导出目标不是目录：{root}")
     if target.exists() or target.is_symlink():

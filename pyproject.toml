@@ -50,6 +50,7 @@ packages = ["src/yt_hw"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "skills/yt-hw-homework" = "yt_hw/skills/yt-hw-homework"
+"skills/yt-hw-library" = "yt_hw/skills/yt-hw-library"
 
 [tool.hatch.build.targets.sdist]
 include = ["src", "tests", "scripts", "docs", "skills", "README.md", "CHANGELOG.md", "LICENSE", ".importlinter", "pyproject.toml"]

@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from yt_hw.adapters import skill_bundle
 from yt_hw.adapters.skill_bundle import (
+    LIBRARY_SKILL_NAME,
     SKILL_NAME,
     SkillBundleError,
     bundled_skill_dir,
@@ -25,7 +26,10 @@ def test_distribution_config_includes_bundled_skill() -> None:
     build_targets = config["tool"]["hatch"]["build"]["targets"]
 
     wheel = build_targets["wheel"]
-    assert wheel["force-include"] == {"skills/yt-hw-homework": "yt_hw/skills/yt-hw-homework"}
+    assert wheel["force-include"] == {
+        "skills/yt-hw-homework": "yt_hw/skills/yt-hw-homework",
+        "skills/yt-hw-library": "yt_hw/skills/yt-hw-library",
+    }
     assert "skills" in build_targets["sdist"]["include"]
 
 
@@ -124,3 +128,63 @@ def test_skill_cli_path_and_export(
     assert error["ok"] is False
     assert error["error"]["type"] == "SkillBundleError"
     assert "已存在" in error["error"]["message"]
+
+
+def test_library_skill_is_bundled_listed_and_exportable(tmp_path: Path) -> None:
+    root = bundled_skill_dir(LIBRARY_SKILL_NAME)
+    assert root.name == LIBRARY_SKILL_NAME
+    skill_text = (root / "SKILL.md").read_text(encoding="utf-8")
+    assert "yt-hw library sync --json" in skill_text
+    assert "不可信" in skill_text
+    assert "yt-hw library practice --json" in skill_text
+    assert "yt-hw library review --json" in skill_text
+    assert "attempt_history" in skill_text
+    assert "永远不是官方" in skill_text
+    assert (root / "references" / "cli-contract.md").is_file()
+    contract_text = (root / "references" / "cli-contract.md").read_text(encoding="utf-8")
+    assert "yt-hw library export" in contract_text
+    assert "available_revealed_exhausted" in contract_text
+    assert "practice/review.json" in contract_text
+    assert "不匹配个人历史" in contract_text
+
+    destination = tmp_path / "agent-skills"
+    target = export_bundled_skill(destination, LIBRARY_SKILL_NAME)
+    assert target == (destination / LIBRARY_SKILL_NAME).resolve()
+    source_files = sorted(path.relative_to(root) for path in root.rglob("*") if path.is_file())
+    exported_files = sorted(
+        path.relative_to(target) for path in target.rglob("*") if path.is_file()
+    )
+    assert exported_files == source_files
+    for relative in source_files:
+        assert (target / relative).read_bytes() == (root / relative).read_bytes()
+
+    runner = CliRunner()
+    path_result = runner.invoke(app, ["skill", "path", "--name", LIBRARY_SKILL_NAME, "--json"])
+    assert path_result.exit_code == 0, path_result.stdout
+    assert Path(json.loads(path_result.stdout)["path"]).name == LIBRARY_SKILL_NAME
+
+    second_destination = tmp_path / "second-agent-skills"
+    export_result = runner.invoke(
+        app,
+        [
+            "skill",
+            "export",
+            str(second_destination),
+            "--name",
+            LIBRARY_SKILL_NAME,
+            "--json",
+        ],
+    )
+    assert export_result.exit_code == 0, export_result.stdout
+    exported = Path(json.loads(export_result.stdout)["path"])
+    assert exported == (second_destination / LIBRARY_SKILL_NAME).resolve()
+    assert (exported / "SKILL.md").is_file()
+
+    invalid = runner.invoke(app, ["skill", "path", "--name", "../escape", "--json"])
+    assert invalid.exit_code == 1
+    assert json.loads(invalid.stdout)["error"]["type"] == "SkillBundleError"
+    with pytest.raises(SkillBundleError, match="未知的内置 skill"):
+        bundled_skill_dir("../escape")
+    with pytest.raises(SkillBundleError, match="未知的内置 skill"):
+        export_bundled_skill(tmp_path / "never-created", "../escape")
+    assert not (tmp_path / "never-created").exists()

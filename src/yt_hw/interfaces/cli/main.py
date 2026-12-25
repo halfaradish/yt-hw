@@ -13,10 +13,22 @@ import typer
 from pydantic import BaseModel
 
 from yt_hw import __version__
-from yt_hw.adapters.skill_bundle import bundled_skill_dir, export_bundled_skill
+from yt_hw.adapters.skill_bundle import (
+    LIBRARY_SKILL_NAME,
+    SKILL_NAME,
+    bundled_skill_dir,
+    export_bundled_skill,
+)
 from yt_hw.application.results import (
     DoctorReport,
     IngestResult,
+    LibraryCatalog,
+    LibraryExportReport,
+    LibraryExtractionReport,
+    LibraryPracticeReport,
+    LibraryReviewReport,
+    LibrarySearchReport,
+    LibrarySyncReport,
     QuestionAssignment,
     ReconcileReport,
     ReportData,
@@ -40,6 +52,13 @@ from yt_hw.domain.model.enums import (
     ProblemStateStatus,
     RunMode,
 )
+from yt_hw.domain.model.library import (
+    LibraryAnswerKeyStatus,
+    LibraryExtractionStatus,
+    LibraryNodeKind,
+    LibraryOfficialKey,
+    LibraryProblemType,
+)
 from yt_hw.domain.model.proposal import AnswerProposal
 
 app = typer.Typer(
@@ -56,6 +75,11 @@ review_app = typer.Typer(help="人工复核提案（批准只记录确认，不�
 app.add_typer(review_app, name="review")
 skill_app = typer.Typer(help="查看或导出随安装包分发的 Agent skill（不联网）", no_args_is_help=True)
 app.add_typer(skill_app, name="skill")
+library_app = typer.Typer(
+    help="只读课程资料库：章节清单、原件归档、离线文本检索与导出（不会提交作业）",
+    no_args_is_help=True,
+)
+app.add_typer(library_app, name="library")
 
 
 def _version_callback(value: bool) -> None:
@@ -708,12 +732,423 @@ def report(
     _execute(json_mode, action)
 
 
+_LIBRARY_KIND_LABELS = {
+    LibraryNodeKind.GROUP: "分组",
+    LibraryNodeKind.ATTACHMENT: "附件课件",
+    LibraryNodeKind.ONLINE_CARDS: "在线课件",
+    LibraryNodeKind.EXERCISE: "传统练习",
+    LibraryNodeKind.LEGACY_EXAM: "旧式考试（不在资料库范围）",
+    LibraryNodeKind.CLASSROOM: "课堂活动（不在资料库范围）",
+    LibraryNodeKind.UNKNOWN: "未知类型（原样保留）",
+}
+_LIBRARY_EXTRACTION_LABELS = {
+    LibraryExtractionStatus.NOT_RUN: "未运行",
+    LibraryExtractionStatus.EXTRACTED: "已提取",
+    LibraryExtractionStatus.PARTIAL: "部分提取",
+    LibraryExtractionStatus.UNSUPPORTED: "格式不支持",
+    LibraryExtractionStatus.FAILED: "提取失败",
+}
+_LIBRARY_PROBLEM_TYPE_LABELS = {
+    LibraryProblemType.JUDGEMENT: "判断",
+    LibraryProblemType.SINGLE_CHOICE: "单选",
+    LibraryProblemType.FILL_BLANK: "填空",
+    LibraryProblemType.SUBJECTIVE: "主观题（不生成答案键）",
+    LibraryProblemType.UNKNOWN: "未知/未支持题型",
+}
+_LIBRARY_ANSWER_STATUS_LABELS = {
+    LibraryAnswerKeyStatus.AVAILABLE_CORRECT: "可复习官方答案（答对时揭示）",
+    LibraryAnswerKeyStatus.AVAILABLE_REVEALED_EXHAUSTED: "可复习官方答案（机会耗尽后揭示）",
+    LibraryAnswerKeyStatus.MISSING_UNATTEMPTED: "未作答，无官方键",
+    LibraryAnswerKeyStatus.MISSING_NOT_REVEALED: "未揭示，不读取隐藏字段",
+    LibraryAnswerKeyStatus.MISSING_WRONG_REMAINING: "答错且仍有剩余机会，无官方键",
+    LibraryAnswerKeyStatus.MISSING_RIGHT_NO_KEY: "答对但官方载荷无答案",
+    LibraryAnswerKeyStatus.MISSING_REVEALED_NO_KEY: "已揭示但无官方答案载荷",
+    LibraryAnswerKeyStatus.MISSING_EXHAUSTED_UNREVEALED: "机会耗尽但未揭示，不读取隐藏字段",
+    LibraryAnswerKeyStatus.MISSING_STATUS_UNKNOWN: "次数/判分状态不明，不生成官方键",
+    LibraryAnswerKeyStatus.MALFORMED_OFFICIAL_KEY: "官方答案载荷格式异常，已拒绝",
+    LibraryAnswerKeyStatus.UNSUPPORTED_SUBJECTIVE: "主观题，不支持官方客观键",
+    LibraryAnswerKeyStatus.UNSUPPORTED_TYPE: "未验证题型，不猜测答案",
+}
+
+
+def _render_library_sync(report: LibrarySyncReport) -> None:
+    typer.echo(
+        f"已只读同步：{report.course.course_name} / {report.course.classroom_name}"
+        f"（课堂 {report.course.classroom_id}）"
+    )
+    typer.echo(
+        f"章节 {report.chapters}｜节点 {report.nodes}（分组 {report.groups}，叶子 {report.leaves}）"
+    )
+    typer.echo(f"叶子元数据：成功 {report.leaf_metadata_ok}｜失败 {report.leaf_metadata_failed}")
+    typer.echo(
+        f"资料：附件型 {report.attachment_materials}｜在线课件 {report.card_materials}"
+        f"（共 {report.card_pages} 页）"
+    )
+    typer.echo(
+        f"传统练习：已归档 {report.practice_exercises}｜本次失败 {report.practice_failed}｜"
+        f"题目 {report.practice_problems}｜官方键 {report.practice_official_keys}"
+        f"（耗尽后揭示 {report.practice_revealed_keys}）｜缺键 {report.practice_missing_keys}｜"
+        f"主观 {report.practice_subjective}｜未知 {report.practice_unknown}｜"
+        f"载荷异常 {report.practice_malformed_keys}"
+    )
+    typer.echo(
+        f"资源：可离线 {report.assets_ready}｜失败 {report.assets_failed}｜"
+        f"延期 {report.assets_deferred}｜待下载 {report.assets_pending}"
+    )
+    typer.echo(
+        f"本次下载 {report.downloaded_assets} 个（{report.downloaded_bytes} 字节）｜"
+        f"复用 {report.reused_assets} 个"
+    )
+    if report.issues:
+        typer.echo(f"需要注意的问题 {len(report.issues)} 项：")
+        for issue in report.issues[:30]:
+            target = issue.asset_id or issue.material_id or issue.node_id or "-"
+            typer.echo(f"  - {target}：{issue.code}")
+        if len(report.issues) > 30:
+            typer.echo(f"  …其余 {len(report.issues) - 30} 项见 --json")
+
+
+def _render_library_catalog(catalog: LibraryCatalog) -> None:
+    course = catalog.course
+    typer.echo(
+        f"课程：{course.course_name} / {course.classroom_name}（课堂 {course.classroom_id}）"
+    )
+    if catalog.synced_at is None:
+        typer.echo("尚未同步资料库；请运行 yt-hw library sync")
+        return
+    typer.echo(
+        f"同步时间：{catalog.synced_at.astimezone().strftime('%Y-%m-%d %H:%M:%S')}｜"
+        f"资料 {catalog.materials}｜资源可离线 {catalog.assets_ready}｜"
+        f"失败 {catalog.assets_failed}｜延期 {catalog.assets_deferred}"
+    )
+    if catalog.practice_exercises:
+        typer.echo(
+            f"传统练习 {catalog.practice_exercises}｜题目 {catalog.practice_problems}｜"
+            f"官方答案键 {catalog.practice_official_keys}"
+            f"（耗尽后揭示 {catalog.practice_revealed_keys}）"
+        )
+    for chapter in catalog.chapters:
+        typer.echo(f"\n[{chapter.position}] {chapter.title}")
+        if not chapter.nodes:
+            typer.echo("  （空章节）")
+        for node in chapter.nodes:
+            indent = "  " * node.depth
+            details = f"{node.node_id}｜{_LIBRARY_KIND_LABELS[node.kind]}"
+            if node.kind is LibraryNodeKind.GROUP:
+                details += f"｜{node.title}"
+            else:
+                details += f"｜{node.title}"
+                if node.leaf_type is not None:
+                    details += f"｜leaf_type={node.leaf_type}"
+                if node.leaf_info_error:
+                    details += f"｜元数据失败：{node.leaf_info_error}"
+                if node.material_id is not None:
+                    page_text = f"｜{node.page_count} 页" if node.page_count is not None else ""
+                    extraction = (
+                        _LIBRARY_EXTRACTION_LABELS[node.extraction_status]
+                        if node.extraction_status is not None
+                        else "未运行"
+                    )
+                    details += (
+                        f"｜资源 可用 {node.assets_ready}/失败 {node.assets_failed}/"
+                        f"延期 {node.assets_deferred}{page_text}"
+                        f"｜提取 {extraction}"
+                    )
+                elif node.exercise_key is not None:
+                    details += (
+                        f"｜题目 {node.practice_problem_count or 0}"
+                        f"｜官方键 {node.practice_official_keys or 0}"
+                        f"（揭示 {node.practice_revealed_keys or 0}）"
+                        f"｜缺键 {node.practice_missing_keys or 0}"
+                    )
+            typer.echo(f"{indent}- {details}")
+
+
+def _render_library_extraction(report: LibraryExtractionReport) -> None:
+    typer.echo(
+        f"离线提取：资料 {report.materials}｜成功 {report.extracted}｜部分 {report.partial}｜"
+        f"不支持 {report.unsupported}｜失败 {report.failed}｜跳过 {report.skipped}｜"
+        f"未运行 {report.not_run}｜文本片段 {report.documents}"
+    )
+    for issue in report.issues:
+        target = issue.asset_id or issue.material_id or issue.node_id or "-"
+        typer.echo(f"  - {target}：{issue.code}")
+
+
+def _render_library_search(report: LibrarySearchReport) -> None:
+    if not report.hits:
+        typer.echo(f"未找到包含 {report.query!r} 的已提取文本。")
+        return
+    typer.echo(f"匹配 {report.matched_documents} 个页面/片段，显示前 {len(report.hits)} 条：")
+    for hit in report.hits:
+        page = f"｜第 {hit.page_number} 页" if hit.page_number is not None else ""
+        typer.echo(f"\n- {hit.title}｜{hit.locator}{page}｜{hit.material_id}")
+        typer.echo(f"  {hit.snippet}")
+
+
+def _render_library_export(report: LibraryExportReport) -> None:
+    typer.echo(f"已导出资料到：{report.destination}")
+    typer.echo(
+        f"资料 {report.materials}｜资源文件 {report.assets_copied}｜"
+        f"文本片段 {report.documents}｜复制 {report.bytes_copied} 字节"
+    )
+    if report.practice_exercises:
+        typer.echo(
+            f"传统练习 {report.practice_exercises}｜题目 {report.practice_problems}｜"
+            f"官方答案键 {report.practice_official_keys}（见 practice/review.md 或 review.json）"
+        )
+    typer.echo(f"清单：{report.manifest_path}")
+
+
+def _render_library_practice(report: LibraryPracticeReport) -> None:
+    if not report.exercises:
+        typer.echo("本机尚无已归档的传统练习；请先运行 yt-hw library sync --json。")
+        return
+    typer.echo(f"传统练习 {len(report.exercises)} 份（课堂 {report.classroom_id}）：")
+    for exercise in report.exercises:
+        typer.echo(
+            f"- {exercise.title}｜{exercise.exercise_key}｜题目 {exercise.problem_count}｜"
+            f"官方键 {exercise.official_key_count}"
+            f"（揭示 {exercise.revealed_key_count}）｜缺键 {exercise.missing_key_count}｜"
+            f"主观 {exercise.subjective_count}｜未知 {exercise.unknown_count}"
+        )
+
+
+def _official_key_text(key: LibraryOfficialKey) -> str:
+    if key.values:
+        return " / ".join(key.values)
+    return "；".join(
+        f"第 {blank.number} 空接受：{' / '.join(blank.accepted)}" for blank in key.blanks
+    )
+
+
+def _render_library_review(report: LibraryReviewReport) -> None:
+    typer.echo(
+        f"复习查询：命中 {report.matched_problems} 题，显示 {len(report.items)} 条｜"
+        f"官方键 {report.keys_available}（耗尽后揭示 {report.revealed_keys}）｜"
+        f"客观缺键 {report.missing_keys}｜主观/未知 {report.subjective_or_unknown}"
+    )
+    if not report.items:
+        typer.echo("没有符合条件的题目。")
+        return
+    for item in report.items:
+        typer.echo(
+            f"\n- {item.exercise_title}｜第 {item.problem_index} 题"
+            f"（{item.problem_id}）｜{_LIBRARY_PROBLEM_TYPE_LABELS[item.problem_type]}"
+            f"｜{_LIBRARY_ANSWER_STATUS_LABELS[item.answer_status]}"
+        )
+        if item.prompt:
+            for line in item.prompt.splitlines():
+                typer.echo(f"  题目预览：{line}")
+        for option in item.options:
+            typer.echo(f"  选项 {option.key}：{option.text}")
+        if item.official_key is not None:
+            typer.echo(f"  官方答案：{_official_key_text(item.official_key)}")
+        else:
+            typer.echo(f"  官方答案：无（{item.answer_status.value}）")
+        history = item.attempt_history
+        parts: list[str] = []
+        if history.selected_answers:
+            parts.append("选择：" + " / ".join(history.selected_answers))
+        parts.extend(
+            f"第 {blank.number} 空：{blank.answer or '（空）'}" for blank in history.blank_answers
+        )
+        if history.subjective_answer:
+            parts.append("主观作答：" + history.subjective_answer.replace("\n", " "))
+        typer.echo(
+            "  个人历史（非答案键）："
+            + ("；".join(parts) if parts else "（无记录）")
+            + f"｜尝试 {item.attempts_used}/"
+            + (str(item.max_attempts) if item.max_attempts is not None else "不限")
+        )
+
+
+@library_app.command("sync")
+def library_sync(
+    course: str | None = typer.Option(
+        None, "--course", help="课堂 ID 或课程名片段；默认当前选中课程"
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """只读同步章节、传统练习官方答案证据与课件原件/整页图（不会提交作业）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            report = ctx.library_service().sync(course)
+        if json_mode:
+            _echo_json(report)
+        else:
+            _render_library_sync(report)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@library_app.command("list")
+def library_list(
+    course: str | None = typer.Option(
+        None, "--course", help="已同步课程的课堂 ID；默认当前选中课程"
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """离线查看章节树、资料类型和资源/提取状态。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            catalog = ctx.library_service().catalog(course)
+        if json_mode:
+            _echo_json(catalog)
+        else:
+            _render_library_catalog(catalog)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@library_app.command("practice")
+def library_practice(
+    course: str | None = typer.Option(
+        None, "--course", help="已同步课程的课堂 ID；默认当前选中课程"
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """离线列出已归档传统练习及官方答案键/缺失统计（不联网）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            report = ctx.library_service().practice(course)
+        if json_mode:
+            _echo_json(report)
+        else:
+            _render_library_practice(report)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@library_app.command("review")
+def library_review(
+    course: str | None = typer.Option(
+        None, "--course", help="已同步课程的课堂 ID；默认当前选中课程"
+    ),
+    exercise: str | None = typer.Option(
+        None, "--exercise", help="只查看指定练习（exercise_key、节点 ID 或练习 ID）"
+    ),
+    problem_type: str | None = typer.Option(
+        None,
+        "--type",
+        help="题型筛选：judgement/single_choice/fill_blank/subjective/unknown/all",
+    ),
+    keyword: str | None = typer.Option(
+        None, "--keyword", help="在题干预览、选项与官方答案键中离线过滤（不含个人尝试）"
+    ),
+    only_with_key: bool = typer.Option(
+        False, "--only-with-key", help="只显示有可复习官方答案键的题目"
+    ),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="最多返回题目数"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """离线复习传统练习：官方答案键与个人历史严格分开，不提交、不联网。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            report = ctx.library_service().review(
+                course,
+                exercise=exercise,
+                problem_type=problem_type,
+                keyword=keyword,
+                only_with_key=only_with_key,
+                limit=limit,
+            )
+        if json_mode:
+            _echo_json(report)
+        else:
+            _render_library_review(report)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@library_app.command("extract")
+def library_extract(
+    course: str | None = typer.Option(
+        None, "--course", help="已同步课程的课堂 ID；默认当前选中课程"
+    ),
+    force: bool = typer.Option(False, "--force", help="忽略已有版本，重新提取全部资料"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """离线提取已归档 PPT/PPTX 与在线课件文本（不联网）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            report = ctx.library_service().extract(course, force=force)
+        if json_mode:
+            _echo_json(report)
+        else:
+            _render_library_extraction(report)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@library_app.command("search")
+def library_search(
+    keyword: str = typer.Argument(..., help="要在已提取资料文本中查找的关键词"),
+    course: str | None = typer.Option(
+        None, "--course", help="已同步课程的课堂 ID；默认当前选中课程"
+    ),
+    limit: int = typer.Option(20, "--limit", min=1, max=100, help="最多返回条数"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """离线搜索已提取的课件页面/幻灯片文本（不联网）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            report = ctx.library_service().search(keyword, course, limit=limit)
+        if json_mode:
+            _echo_json(report)
+        else:
+            _render_library_search(report)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@library_app.command("export")
+def library_export(
+    destination: Path = typer.Argument(..., help="尚不存在的新导出目录；为避免覆盖会拒绝已有路径"),
+    course: str | None = typer.Option(
+        None, "--course", help="已同步课程的课堂 ID；默认当前选中课程"
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """离线导出原件、整页图、文本、传统练习复习与 manifest.json（不联网）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            report = ctx.library_service().export(destination, course)
+        if json_mode:
+            _echo_json(report)
+        else:
+            _render_library_export(report)
+        return 0
+
+    _execute(json_mode, action)
+
+
 @skill_app.command("path")
-def skill_path(json_mode: bool = typer.Option(False, "--json", help="输出 JSON")) -> None:
+def skill_path(
+    name: str = typer.Option(
+        SKILL_NAME,
+        "--name",
+        help=f"内置 skill 名称：{SKILL_NAME} 或 {LIBRARY_SKILL_NAME}",
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
     """显示随安装包分发的 Agent skill 目录路径（不联网）。"""
 
     def action() -> int:
-        path = bundled_skill_dir()
+        path = bundled_skill_dir(name)
         if json_mode:
             _echo_json({"path": str(path)})
         else:
@@ -727,14 +1162,19 @@ def skill_path(json_mode: bool = typer.Option(False, "--json", help="输出 JSON
 def skill_export(
     destination: Path = typer.Argument(
         ...,
-        help="Agent 的 skills 目录；会在其中创建 yt-hw-homework/",
+        help="Agent 的 skills 目录；会在其中创建所选 skill 的目录",
+    ),
+    name: str = typer.Option(
+        SKILL_NAME,
+        "--name",
+        help=f"内置 skill 名称：{SKILL_NAME} 或 {LIBRARY_SKILL_NAME}",
     ),
     json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
 ) -> None:
     """把随安装包分发的 skill 导出到指定 skills 目录（不联网，不覆盖旧目录）。"""
 
     def action() -> int:
-        target = export_bundled_skill(destination)
+        target = export_bundled_skill(destination, name)
         if json_mode:
             _echo_json({"path": str(target)})
         else:

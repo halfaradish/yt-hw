@@ -10,10 +10,17 @@ from pydantic import ValidationError
 
 from yt_hw.adapters.font import OutlineFontDecoder
 from yt_hw.adapters.http import HttpxDownloader
+from yt_hw.adapters.library_download import HttpLibraryDownloader
+from yt_hw.adapters.library_extract import OfflineLibraryExtractor
 from yt_hw.adapters.solver import AgentAnswerSolver, ManualSolver, OpenAICompatibleSolver
-from yt_hw.adapters.storage import FileBlobStore, SqliteStateStore
+from yt_hw.adapters.storage import FileBlobStore, SqliteLibraryStore, SqliteStateStore
 from yt_hw.adapters.system import SystemClock, SystemSleeper
 from yt_hw.adapters.yuketang import BrowserSession, YuketangClient
+from yt_hw.adapters.yuketang.library_gateway import (
+    LazyLibraryGateway,
+    YuketangLibraryGateway,
+)
+from yt_hw.application.ports.library import LibraryGateway
 from yt_hw.application.ports.solver import AnswerSolver
 from yt_hw.application.results import DoctorReport
 from yt_hw.application.usecases.course import (
@@ -21,6 +28,7 @@ from yt_hw.application.usecases.course import (
     CourseService,
 )
 from yt_hw.application.usecases.ingest import IngestService
+from yt_hw.application.usecases.library import LibraryService
 from yt_hw.application.usecases.planning import PlanService
 from yt_hw.application.usecases.questions import QuestionsService
 from yt_hw.application.usecases.reconcile import ReconcileService
@@ -48,7 +56,13 @@ def build_context(config: AppConfig | None = None) -> AppContext:
         os.chmod(paths.home, 0o700)
     blobs = FileBlobStore(paths.blobs_dir)
     store = SqliteStateStore(paths.database_path)
-    return AppContext(config=resolved, blob_store=blobs, store=store)
+    library_store = SqliteLibraryStore(paths.database_path)
+    return AppContext(
+        config=resolved,
+        blob_store=blobs,
+        store=store,
+        library_store=library_store,
+    )
 
 
 class AppContext:
@@ -60,15 +74,19 @@ class AppContext:
         config: AppConfig,
         blob_store: FileBlobStore,
         store: SqliteStateStore,
+        library_store: SqliteLibraryStore,
     ) -> None:
         self.config = config
         self.blob_store = blob_store
         self.store = store
+        self.library_store = library_store
         self.clock = SystemClock()
         self.sleeper = SystemSleeper()
         self._decoder = OutlineFontDecoder()
         self._session: BrowserSession | None = None
         self._gateway: YuketangClient | None = None
+        self._library_gateway: YuketangLibraryGateway | None = None
+        self._library_downloader: HttpLibraryDownloader | None = None
         self._solver: AnswerSolver | None = None
 
     def __enter__(self) -> AppContext:
@@ -83,19 +101,21 @@ class AppContext:
                 self._solver.close()
         self._solver = None
         self._gateway = None
+        self._library_gateway = None
+        if self._library_downloader is not None:
+            self._library_downloader.close()
+            self._library_downloader = None
         if self._session is not None:
             self._session.close()
             self._session = None
         with contextlib.suppress(Exception):
             self.store.close()
+        with contextlib.suppress(Exception):
+            self.library_store.close()
 
-    def open_gateway(self, *, require_ready: bool = True) -> YuketangClient:
-        """Start the persistent browser session on first use and check login state."""
-
-        if self._gateway is not None:
-            if require_ready:
-                self._gateway.ensure_ready()
-            return self._gateway
+    def _ensure_session(self) -> BrowserSession:
+        if self._session is not None:
+            return self._session
         session = BrowserSession(
             self.config.paths.browser_profile_dir,
             self.config.base_url,
@@ -104,6 +124,21 @@ class AppContext:
         )
         try:
             session.start()
+        except BaseException:
+            session.close()
+            raise
+        self._session = session
+        return session
+
+    def open_gateway(self, *, require_ready: bool = True) -> YuketangClient:
+        """Start the persistent browser session on first use and check login state."""
+
+        if self._gateway is not None:
+            if require_ready:
+                self._gateway.ensure_ready()
+            return self._gateway
+        try:
+            session = self._ensure_session()
             gateway = YuketangClient(
                 session=session,
                 downloader=HttpxDownloader(),
@@ -112,9 +147,8 @@ class AppContext:
                 clock=self.clock,
             )
         except BaseException:
-            session.close()
+            self._gateway = None
             raise
-        self._session = session
         self._gateway = gateway
         if require_ready:
             gateway.ensure_ready()
@@ -133,6 +167,7 @@ class AppContext:
 
     def close_browser(self) -> None:
         self._gateway = None
+        self._library_gateway = None
         if self._session is not None:
             self._session.close()
             self._session = None
@@ -162,6 +197,29 @@ class AppContext:
 
     def report_service(self) -> ReportService:
         return ReportService(self.store, self.clock)
+
+    def open_library_gateway(self) -> LibraryGateway:
+        if self._library_gateway is None:
+            self._library_gateway = YuketangLibraryGateway(self._ensure_session())
+        return self._library_gateway
+
+    def library_service(self) -> LibraryService:
+        if self._library_downloader is None:
+            self._library_downloader = HttpLibraryDownloader(
+                self.blob_store,
+                timeout_s=self.config.library_timeout_s,
+            )
+        return LibraryService(
+            gateway=LazyLibraryGateway(self.open_library_gateway),
+            store=self.library_store,
+            blobs=self.blob_store,
+            downloader=self._library_downloader,
+            extractor=OfflineLibraryExtractor(),
+            clock=self.clock,
+            max_file_bytes=self.config.library_max_file_bytes,
+            max_sync_bytes=self.config.library_max_sync_bytes,
+            max_resources=self.config.library_max_resources,
+        )
 
     def build_solver(
         self,
