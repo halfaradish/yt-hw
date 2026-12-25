@@ -39,10 +39,16 @@ class LibraryAssetKind(StrEnum):
     PAGE_COVER = "page_cover"
     IMAGE = "image"
     MEDIA = "media"
+    EXERCISE_FONT = "exercise_font"
+    EXERCISE_IMAGE = "exercise_image"
 
     @property
     def is_image(self) -> bool:
-        return self in {LibraryAssetKind.PAGE_COVER, LibraryAssetKind.IMAGE}
+        return self in {
+            LibraryAssetKind.PAGE_COVER,
+            LibraryAssetKind.IMAGE,
+            LibraryAssetKind.EXERCISE_IMAGE,
+        }
 
 
 class LibraryAssetStatus(StrEnum):
@@ -269,6 +275,15 @@ class LibraryExerciseOption(DomainModel):
 class LibraryExerciseBlank(DomainModel):
     number: int = Field(ge=1)
     score: float | None = None
+    case_sensitive: bool = False
+
+
+class LibraryExerciseImageRef(DomainModel):
+    """One display occurrence in a problem; the archived asset is shared separately."""
+
+    ordinal: int = Field(ge=1)
+    asset_id: str
+    label: str | None = None
 
 
 class LibraryBlankAttempt(DomainModel):
@@ -307,6 +322,8 @@ class LibraryExerciseProblem(DomainModel):
     official_key: LibraryOfficialKey | None = None
     official_evidence_id: str | None = None
     attempt_history: LibraryAttemptHistory = Field(default_factory=LibraryAttemptHistory)
+    images: tuple[LibraryExerciseImageRef, ...] = ()
+    text_decoded: bool = True
 
 
 class LibraryAnswerEvidence(DomainModel):
@@ -342,3 +359,79 @@ class LibraryExercise(DomainModel):
     malformed_key_count: int = 0
     extractor_version: str
     observed_at: datetime
+
+
+class LibraryExerciseAsset(DomainModel):
+    """Archived exercise font or image; source URLs never enter this model."""
+
+    asset_id: str
+    exercise_key: str
+    kind: LibraryAssetKind
+    ordinal: int = Field(ge=1)
+    source_host: str
+    source_fingerprint: str
+    status: LibraryAssetStatus = LibraryAssetStatus.PENDING
+    blob_sha: str | None = None
+    media_type: str | None = None
+    size_bytes: int | None = Field(default=None, ge=0)
+    error_code: str | None = None
+    updated_at: datetime
+
+
+class LibrarySnapshotProblem(DomainModel):
+    """Normalized problem state at one observation, including personal history."""
+
+    problem_id: str
+    ordinal: int = Field(ge=1)
+    problem_index: int = Field(ge=1)
+    problem_type: LibraryProblemType
+    raw_type: str | None = None
+    type_text: str
+    score: float | None = None
+    prompt: str = ""
+    options: tuple[LibraryExerciseOption, ...] = ()
+    blanks: tuple[LibraryExerciseBlank, ...] = ()
+    images: tuple[LibraryExerciseImageRef, ...] = ()
+    text_decoded: bool = True
+    answer_status: LibraryAnswerKeyStatus
+    official_evidence_id: str | None = None
+    official_key: LibraryOfficialKey | None = None
+    attempts_used: int | None = None
+    max_attempts: int | None = None
+    is_right: bool | None = None
+    is_show_answer: bool | None = None
+    attempt_history: LibraryAttemptHistory = Field(default_factory=LibraryAttemptHistory)
+
+
+class LibraryExerciseSnapshot(DomainModel):
+    """Append-only observation of one exercise's platform and personal state."""
+
+    snapshot_id: str
+    snapshot_sha: str
+    exercise_key: str
+    classroom_id: str
+    node_id: str
+    exercise_title: str
+    raw_sha: str
+    observed_at: datetime
+    extractor_version: str
+    problem_count: int = Field(ge=0)
+    right_count: int = Field(ge=0)
+    wrong_count: int = Field(ge=0)
+    unresolved_count: int = Field(ge=0)
+    problems: tuple[LibrarySnapshotProblem, ...] = ()
+
+
+class LibraryRecallAttempt(DomainModel):
+    """Append-only graded recall attempt bound to one official evidence row."""
+
+    attempt_id: str
+    review_id: str
+    classroom_id: str
+    exercise_key: str
+    problem_id: str
+    answered_at: datetime
+    response: tuple[str, ...] = ()
+    is_correct: bool
+    official_evidence_id: str
+    grader_version: str

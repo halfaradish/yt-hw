@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "yt-hw"
-version = "0.1.0"
+version = "0.2.0"
 description = "Bounded, auditable auto-answering CLI for Yuketang objective homework"
 readme = "README.md"
 license = { file = "LICENSE" }

@@ -16,7 +16,7 @@ from yt_hw.domain.errors import StorageError
 
 Migration = Callable[[sqlite3.Connection], None]
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA_V1: tuple[str, ...] = (
     """
@@ -435,12 +435,126 @@ def _migrate_to_v3(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+_SCHEMA_V4: tuple[str, ...] = (
+    """
+    ALTER TABLE library_exercise_problems
+        ADD COLUMN text_decoded INTEGER NOT NULL DEFAULT 0 CHECK (text_decoded IN (0, 1))
+    """,
+    """
+    ALTER TABLE library_exercise_problems
+        ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'
+    """,
+    """
+    CREATE TABLE library_exercise_assets (
+        asset_id TEXT PRIMARY KEY,
+        exercise_key TEXT NOT NULL REFERENCES library_exercises(exercise_key) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        ordinal INTEGER NOT NULL CHECK (ordinal >= 1),
+        source_host TEXT NOT NULL,
+        source_fingerprint TEXT NOT NULL,
+        status TEXT NOT NULL,
+        blob_sha TEXT,
+        media_type TEXT,
+        size_bytes INTEGER CHECK (size_bytes IS NULL OR size_bytes >= 0),
+        error_code TEXT,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX idx_library_exercise_assets_exercise
+        ON library_exercise_assets (exercise_key, kind, ordinal, asset_id)
+    """,
+    """
+    CREATE TABLE library_exercise_snapshots (
+        snapshot_id TEXT PRIMARY KEY,
+        snapshot_sha TEXT NOT NULL,
+        exercise_key TEXT NOT NULL REFERENCES library_exercises(exercise_key),
+        classroom_id TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        exercise_title TEXT NOT NULL,
+        raw_sha TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        extractor_version TEXT NOT NULL,
+        problem_count INTEGER NOT NULL CHECK (problem_count >= 0),
+        right_count INTEGER NOT NULL CHECK (right_count >= 0),
+        wrong_count INTEGER NOT NULL CHECK (wrong_count >= 0),
+        unresolved_count INTEGER NOT NULL CHECK (unresolved_count >= 0),
+        problems_json TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX idx_library_exercise_snapshots_exercise
+        ON library_exercise_snapshots (exercise_key, observed_at, snapshot_id)
+    """,
+    """
+    CREATE INDEX idx_library_exercise_snapshots_course
+        ON library_exercise_snapshots (classroom_id, observed_at, snapshot_id)
+    """,
+    """
+    CREATE TRIGGER library_exercise_snapshots_append_only_update
+        BEFORE UPDATE ON library_exercise_snapshots
+        BEGIN
+            SELECT RAISE(ABORT, 'library exercise snapshots are append-only');
+        END
+    """,
+    """
+    CREATE TRIGGER library_exercise_snapshots_append_only_delete
+        BEFORE DELETE ON library_exercise_snapshots
+        BEGIN
+            SELECT RAISE(ABORT, 'library exercise snapshots are append-only');
+        END
+    """,
+    """
+    CREATE TABLE library_recall_attempts (
+        attempt_id TEXT PRIMARY KEY,
+        review_id TEXT NOT NULL,
+        classroom_id TEXT NOT NULL,
+        exercise_key TEXT NOT NULL REFERENCES library_exercises(exercise_key),
+        problem_id TEXT NOT NULL,
+        answered_at TEXT NOT NULL,
+        response_json TEXT NOT NULL,
+        is_correct INTEGER NOT NULL CHECK (is_correct IN (0, 1)),
+        official_evidence_id TEXT NOT NULL REFERENCES library_answer_evidence(evidence_id),
+        grader_version TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX idx_library_recall_attempts_review
+        ON library_recall_attempts (review_id, answered_at, attempt_id)
+    """,
+    """
+    CREATE INDEX idx_library_recall_attempts_course
+        ON library_recall_attempts (classroom_id, answered_at, attempt_id)
+    """,
+    """
+    CREATE TRIGGER library_recall_attempts_append_only_update
+        BEFORE UPDATE ON library_recall_attempts
+        BEGIN
+            SELECT RAISE(ABORT, 'library recall attempts are append-only');
+        END
+    """,
+    """
+    CREATE TRIGGER library_recall_attempts_append_only_delete
+        BEFORE DELETE ON library_recall_attempts
+        BEGIN
+            SELECT RAISE(ABORT, 'library recall attempts are append-only');
+        END
+    """,
+)
+
+
+def _migrate_to_v4(conn: sqlite3.Connection) -> None:
+    for statement in _SCHEMA_V4:
+        conn.execute(statement)
+
+
 # Forward-only registry: key N upgrades a database from N-1 to N. Append new
 # entries when the schema evolves; never edit or remove a released migration.
 MIGRATIONS: Mapping[int, Migration] = {
     1: _migrate_to_v1,
     2: _migrate_to_v2,
     3: _migrate_to_v3,
+    4: _migrate_to_v4,
 }
 
 

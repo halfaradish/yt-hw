@@ -53,7 +53,7 @@ def test_help_lists_public_commands() -> None:
 def test_version_is_printed() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.stdout.strip() == "0.1.0"
+    assert result.stdout.strip() == "0.2.0"
 
 
 def test_report_json_is_pure_json_in_isolated_home(
@@ -359,6 +359,78 @@ def test_library_offline_commands_use_real_bootstrap_without_launching_browser(
     assert bad_review.exit_code == 1
     assert json.loads(bad_review.stdout)["error"]["type"] == "ConfigError"
 
+    recall = runner.invoke(app, ["library", "recall", "--json"])
+    assert recall.exit_code == 0, recall.stdout
+    recall_payload = json.loads(recall.stdout)
+    assert (recall_payload["total_keyed"], recall_payload["total_due"]) == (3, 3)
+    assert len(recall_payload["items"]) == 3
+    assert all("official_key" not in item for item in recall_payload["items"])
+    assert all("attempt_history" not in item for item in recall_payload["items"])
+    assert "SYNTHETIC_OFFICIAL_ONE" not in recall.stdout
+    review_id = f"{COURSE_A.classroom_id}:93000003#97000101"
+    human_recall = runner.invoke(app, ["library", "recall"])
+    assert human_recall.exit_code == 0, human_recall.stdout
+    assert review_id in human_recall.stdout
+    assert "SYNTHETIC_OFFICIAL_ONE" not in human_recall.stdout
+
+    graded = runner.invoke(
+        app,
+        ["library", "recall", "--review-id", review_id, "--answer", "正确", "--json"],
+    )
+    assert graded.exit_code == 0, graded.stdout
+    graded_payload = json.loads(graded.stdout)
+    assert graded_payload["action"] == "graded"
+    assert graded_payload["is_correct"] is True
+    assert graded_payload["official_key"]["values"] == ["true"]
+    assert graded_payload["review_attempts"] == 1
+    wrong_fill_id = f"{COURSE_A.classroom_id}:93000003#97000103"
+    missing_count = runner.invoke(
+        app,
+        ["library", "recall", "--review-id", wrong_fill_id, "--answer", "only-one", "--json"],
+    )
+    assert missing_count.exit_code == 1
+    assert json.loads(missing_count.stdout)["error"]["type"] == "ConfigError"
+    revealed = runner.invoke(
+        app,
+        [
+            "library",
+            "recall",
+            "--review-id",
+            f"{COURSE_A.classroom_id}:93000003#97000104",
+            "--reveal",
+            "--json",
+        ],
+    )
+    assert revealed.exit_code == 0, revealed.stdout
+    revealed_payload = json.loads(revealed.stdout)
+    assert revealed_payload["action"] == "revealed"
+    assert revealed_payload["official_key"] is None
+    conflict = runner.invoke(
+        app,
+        [
+            "library",
+            "recall",
+            "--review-id",
+            review_id,
+            "--answer",
+            "正确",
+            "--reveal",
+            "--json",
+        ],
+    )
+    assert conflict.exit_code == 1
+    assert "不能与" in json.loads(conflict.stdout)["error"]["message"]
+
+    history = runner.invoke(app, ["library", "history", "--json"])
+    assert history.exit_code == 0, history.stdout
+    history_payload = json.loads(history.stdout)
+    assert history_payload["total_snapshots"] == 0
+    assert history_payload["total_recall_attempts"] == 1
+    assert history_payload["recall_attempts"][0]["is_correct"] is True
+    human_history = runner.invoke(app, ["library", "history"])
+    assert human_history.exit_code == 0, human_history.stdout
+    assert "主动回忆作答记录" in human_history.stdout
+
     extraction = runner.invoke(app, ["library", "extract", "--json"])
     assert extraction.exit_code == 0, extraction.stdout
     report = json.loads(extraction.stdout)
@@ -425,5 +497,15 @@ def test_library_errors_without_selected_course_are_clean_json(
 
     help_result = runner.invoke(app, ["library", "--help"])
     assert help_result.exit_code == 0
-    for command in ("sync", "list", "practice", "review", "extract", "search", "export"):
+    for command in (
+        "sync",
+        "list",
+        "practice",
+        "review",
+        "recall",
+        "history",
+        "extract",
+        "search",
+        "export",
+    ):
         assert command in help_result.stdout

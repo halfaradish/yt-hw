@@ -4,27 +4,35 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
+from yt_hw.domain.errors import ConfigError
 from yt_hw.domain.model.library import (
     LibraryAcceptedBlank,
     LibraryAnswerKeyStatus,
     LibraryAssetKind,
+    LibraryExerciseProblem,
     LibraryNodeKind,
     LibraryOfficialKey,
     LibraryOfficialKeyKind,
     LibraryProblemType,
+    LibraryRecallAttempt,
 )
 
 LIBRARY_DOCUMENT_VERSION = "library-docs-v1"
-LIBRARY_EXERCISE_VERSION = "library-exercises-v1"
+LIBRARY_EXERCISE_VERSION = "library-exercises-v2"
+LIBRARY_RECALL_GRADER_VERSION = "library-recall-v1"
 
 PUBLIC_HOSTS: dict[LibraryAssetKind, frozenset[str]] = {
     LibraryAssetKind.ATTACHMENT_FILE: frozenset({"qn1-next.xuetangonline.com"}),
     LibraryAssetKind.PAGE_COVER: frozenset({"qn-scd1.yuketang.cn"}),
     LibraryAssetKind.IMAGE: frozenset({"rain-public-qn.yuketang.cn", "qn-scd1.yuketang.cn"}),
     LibraryAssetKind.MEDIA: frozenset({"ali-cdn.xuetangx.com"}),
+    LibraryAssetKind.EXERCISE_FONT: frozenset({"fe-static-yuketang.yuketang.cn"}),
+    LibraryAssetKind.EXERCISE_IMAGE: frozenset({"rain-oplat.xuetangx.com"}),
 }
 
 
@@ -76,6 +84,17 @@ def source_fingerprint(url: str) -> str:
     """Bind a resource plan to its source without persisting the URL itself."""
 
     return hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+
+def exercise_asset_id(
+    exercise_key: str,
+    kind: LibraryAssetKind,
+    url: str,
+) -> str:
+    """Stable id for an exercise font/image, binding the source without storing it."""
+
+    payload = f"{exercise_key}\0{kind.value}\0{source_fingerprint(url)}".encode()
+    return f"exa_{hashlib.sha256(payload).hexdigest()}"
 
 
 _MISSING = object()
@@ -256,3 +275,121 @@ def official_evidence_id(
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+_TRUTHY_ANSWERS = frozenset({"true", "t", "1", "正确", "对", "是"})
+_FALSY_ANSWERS = frozenset({"false", "f", "0", "错误", "错", "否"})
+_RECALL_WRONG_RETRY = timedelta(minutes=10)
+_RECALL_CORRECT_INTERVALS = tuple(timedelta(days=days) for days in (1, 3, 7, 14, 30, 60, 90))
+
+
+def _normalize_recall_text(value: str) -> str:
+    return " ".join(value.strip().split())
+
+
+def _selection_matches(problem: LibraryExerciseProblem, provided: str, accepted: str) -> bool:
+    left = _normalize_recall_text(provided).casefold()
+    right = _normalize_recall_text(accepted).casefold()
+    if not left:
+        return False
+    if problem.problem_type is LibraryProblemType.JUDGEMENT:
+        if left in _TRUTHY_ANSWERS and right in _TRUTHY_ANSWERS:
+            return True
+        if left in _FALSY_ANSWERS and right in _FALSY_ANSWERS:
+            return True
+    if left == right:
+        return True
+    for option in problem.options:
+        if (
+            _normalize_recall_text(option.key).casefold() == right
+            and _normalize_recall_text(option.text).casefold() == left
+        ):
+            return True
+    return False
+
+
+def grade_recall_response(
+    problem: LibraryExerciseProblem,
+    answers: Sequence[str],
+) -> bool:
+    """Grade a recall response against the archived official key.
+
+    Only accepted official values are compared. Fill-blank answers are ordered
+    by blank number; comparison ignores surrounding/repeated whitespace and
+    case unless that blank was observed as case-sensitive. This is a local
+    study check, not a claim about the platform's own scoring rules.
+    """
+
+    key = problem.official_key
+    if key is None:
+        raise ConfigError("这道题没有可评分的官方答案键；可用 --reveal 查看原因")
+    responses = tuple(str(value) for value in answers)
+    if problem.problem_type in {
+        LibraryProblemType.JUDGEMENT,
+        LibraryProblemType.SINGLE_CHOICE,
+    }:
+        if len(responses) != 1:
+            raise ConfigError("判断/单选题需要一个 --answer")
+        if key.kind is not LibraryOfficialKeyKind.SELECTION_VALUES:
+            raise ConfigError("官方答案键类型与题型不一致，无法本地评分")
+        return any(_selection_matches(problem, responses[0], accepted) for accepted in key.values)
+    if problem.problem_type is LibraryProblemType.FILL_BLANK:
+        if key.kind is not LibraryOfficialKeyKind.FILL_BLANKS:
+            raise ConfigError("官方答案键类型与题型不一致，无法本地评分")
+        if len(responses) != len(key.blanks):
+            raise ConfigError(f"本题需要 {len(key.blanks)} 个 --answer，按空位顺序提供")
+        case_by_number = {blank.number: blank.case_sensitive for blank in problem.blanks}
+        for provided, blank in zip(responses, key.blanks, strict=True):
+            case_sensitive = case_by_number.get(blank.number, False)
+            raw_response = _normalize_recall_text(provided)
+            expected = _fold_recall_text(raw_response, case_sensitive)
+            if not expected or not any(
+                _fold_recall_text(value, case_sensitive) == expected for value in blank.accepted
+            ):
+                return False
+        return True
+    raise ConfigError("该题型没有可评分的官方答案键；可用 --reveal 查看原因")
+
+
+def _fold_recall_text(value: str, case_sensitive: bool) -> str:
+    normalized = _normalize_recall_text(value)
+    return normalized if case_sensitive else normalized.casefold()
+
+
+@dataclass(frozen=True, slots=True)
+class RecallSchedule:
+    """Derived spaced-repetition state from append-only recall attempts."""
+
+    attempt_count: int
+    streak: int
+    last_answered_at: datetime | None = None
+    last_correct: bool | None = None
+    next_due_at: datetime | None = None
+
+    def is_due(self, now: datetime) -> bool:
+        return self.next_due_at is None or self.next_due_at <= now
+
+
+def recall_schedule(attempts: Sequence[LibraryRecallAttempt]) -> RecallSchedule:
+    """Build review state from attempts without mutable scheduler rows."""
+
+    if not attempts:
+        return RecallSchedule(attempt_count=0, streak=0)
+    ordered = sorted(attempts, key=lambda item: (item.answered_at, item.attempt_id))
+    streak = 0
+    for attempt in reversed(ordered):
+        if not attempt.is_correct:
+            break
+        streak += 1
+    last = ordered[-1]
+    if last.is_correct:
+        interval = _RECALL_CORRECT_INTERVALS[min(streak - 1, len(_RECALL_CORRECT_INTERVALS) - 1)]
+    else:
+        interval = _RECALL_WRONG_RETRY
+    return RecallSchedule(
+        attempt_count=len(ordered),
+        streak=streak,
+        last_answered_at=last.answered_at,
+        last_correct=last.is_correct,
+        next_due_at=last.answered_at + interval,
+    )

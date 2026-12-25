@@ -25,7 +25,9 @@ from yt_hw.domain.model.library import (
     LibraryChapter,
     LibraryDocument,
     LibraryExercise,
+    LibraryExerciseAsset,
     LibraryExerciseProblem,
+    LibraryExerciseSnapshot,
     LibraryExtractionStatus,
     LibraryMaterial,
     LibraryMaterialKind,
@@ -33,6 +35,7 @@ from yt_hw.domain.model.library import (
     LibraryNodeKind,
     LibraryOfficialKey,
     LibraryProblemType,
+    LibraryRecallAttempt,
     LibrarySyncRecord,
 )
 
@@ -764,6 +767,8 @@ class SqliteLibraryStore:
                     "official_key": official_raw,
                     "official_evidence_id": row["official_evidence_id"],
                     "attempt_history": history_raw,
+                    "images": json.loads(str(row["images_json"])),
+                    "text_decoded": bool(row["text_decoded"]),
                 }
             )
         except (ValueError, json.JSONDecodeError, ValidationError) as exc:
@@ -878,8 +883,8 @@ class SqliteLibraryStore:
                         raw_type, type_text, score, prompt, options_json, blanks_json,
                         max_attempts, attempts_used, is_right, is_show_answer,
                         answer_status, official_key_kind, official_key_json,
-                        official_evidence_id, history_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        official_evidence_id, history_json, text_decoded, images_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         problem.exercise_key,
@@ -906,6 +911,8 @@ class SqliteLibraryStore:
                         official,
                         problem.official_evidence_id,
                         _dump(problem.attempt_history),
+                        int(problem.text_decoded),
+                        encode_json([image.model_dump(mode="json") for image in problem.images]),
                     ),
                 )
 
@@ -946,6 +953,303 @@ class SqliteLibraryStore:
                 (exercise_key,),
             ).fetchall()
         return [self._evidence_from_row(row) for row in rows]
+
+    @staticmethod
+    def _exercise_asset_from_row(row: sqlite3.Row) -> LibraryExerciseAsset:
+        try:
+            return LibraryExerciseAsset(
+                asset_id=str(row["asset_id"]),
+                exercise_key=str(row["exercise_key"]),
+                kind=LibraryAssetKind(str(row["kind"])),
+                ordinal=int(row["ordinal"]),
+                source_host=str(row["source_host"]),
+                source_fingerprint=str(row["source_fingerprint"]),
+                status=LibraryAssetStatus(str(row["status"])),
+                blob_sha=row["blob_sha"],
+                media_type=row["media_type"],
+                size_bytes=row["size_bytes"],
+                error_code=row["error_code"],
+                updated_at=datetime.fromisoformat(str(row["updated_at"])),
+            )
+        except (ValueError, ValidationError) as exc:
+            raise StorageError(f"corrupt SQLite row for library exercise asset: {exc}") from exc
+
+    def replace_exercise_assets(
+        self,
+        exercise_key: str,
+        assets: list[LibraryExerciseAsset],
+    ) -> None:
+        """Replace one exercise's resource plan, preserving compatible ready blobs."""
+
+        with _write(self._conn, "replace library exercise assets") as conn:
+            old = {
+                str(row["asset_id"]): self._exercise_asset_from_row(row)
+                for row in conn.execute(
+                    "SELECT * FROM library_exercise_assets WHERE exercise_key = ?",
+                    (exercise_key,),
+                ).fetchall()
+            }
+            keep: list[str] = []
+            for asset in assets:
+                if asset.exercise_key != exercise_key:
+                    raise StorageError("exercise asset does not belong to the exercise plan")
+                keep.append(asset.asset_id)
+                previous = old.get(asset.asset_id)
+                if (
+                    previous is not None
+                    and previous.source_fingerprint == asset.source_fingerprint
+                    and previous.status is LibraryAssetStatus.READY
+                    and previous.blob_sha is not None
+                ):
+                    asset = asset.model_copy(
+                        update={
+                            "status": previous.status,
+                            "blob_sha": previous.blob_sha,
+                            "media_type": previous.media_type,
+                            "size_bytes": previous.size_bytes,
+                            "error_code": None,
+                        }
+                    )
+                conn.execute(
+                    """
+                    INSERT INTO library_exercise_assets (
+                        asset_id, exercise_key, kind, ordinal, source_host,
+                        source_fingerprint, status, blob_sha, media_type,
+                        size_bytes, error_code, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(asset_id) DO UPDATE SET
+                        exercise_key = excluded.exercise_key,
+                        kind = excluded.kind,
+                        ordinal = excluded.ordinal,
+                        source_host = excluded.source_host,
+                        source_fingerprint = excluded.source_fingerprint,
+                        status = excluded.status,
+                        blob_sha = excluded.blob_sha,
+                        media_type = excluded.media_type,
+                        size_bytes = excluded.size_bytes,
+                        error_code = excluded.error_code,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        asset.asset_id,
+                        asset.exercise_key,
+                        asset.kind.value,
+                        asset.ordinal,
+                        asset.source_host,
+                        asset.source_fingerprint,
+                        asset.status.value,
+                        asset.blob_sha,
+                        asset.media_type,
+                        asset.size_bytes,
+                        asset.error_code,
+                        time_key(asset.updated_at),
+                    ),
+                )
+            placeholders = ",".join("?" for _ in keep)
+            if keep:
+                conn.execute(
+                    f"""
+                    DELETE FROM library_exercise_assets
+                    WHERE exercise_key = ? AND asset_id NOT IN ({placeholders})
+                    """,
+                    (exercise_key, *keep),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM library_exercise_assets WHERE exercise_key = ?",
+                    (exercise_key,),
+                )
+
+    def list_exercise_assets(self, exercise_key: str) -> list[LibraryExerciseAsset]:
+        with _errors("list library exercise assets"):
+            rows = self._conn.execute(
+                """
+                SELECT * FROM library_exercise_assets
+                WHERE exercise_key = ?
+                ORDER BY ordinal, kind, asset_id
+                """,
+                (exercise_key,),
+            ).fetchall()
+        return [self._exercise_asset_from_row(row) for row in rows]
+
+    def update_exercise_asset(self, asset: LibraryExerciseAsset) -> None:
+        with _write(self._conn, "update library exercise asset") as conn:
+            cursor = conn.execute(
+                """
+                UPDATE library_exercise_assets SET
+                    status = ?, blob_sha = ?, media_type = ?, size_bytes = ?,
+                    error_code = ?, updated_at = ?
+                WHERE asset_id = ? AND exercise_key = ?
+                """,
+                (
+                    asset.status.value,
+                    asset.blob_sha,
+                    asset.media_type,
+                    asset.size_bytes,
+                    asset.error_code,
+                    time_key(asset.updated_at),
+                    asset.asset_id,
+                    asset.exercise_key,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise StorageError(f"library exercise asset {asset.asset_id!r} does not exist")
+
+    @staticmethod
+    def _snapshot_from_row(row: sqlite3.Row) -> LibraryExerciseSnapshot:
+        try:
+            problems_raw = json.loads(str(row["problems_json"]))
+            return LibraryExerciseSnapshot.model_validate(
+                {
+                    "snapshot_id": str(row["snapshot_id"]),
+                    "snapshot_sha": str(row["snapshot_sha"]),
+                    "exercise_key": str(row["exercise_key"]),
+                    "classroom_id": str(row["classroom_id"]),
+                    "node_id": str(row["node_id"]),
+                    "exercise_title": str(row["exercise_title"]),
+                    "raw_sha": str(row["raw_sha"]),
+                    "observed_at": datetime.fromisoformat(str(row["observed_at"])),
+                    "extractor_version": str(row["extractor_version"]),
+                    "problem_count": int(row["problem_count"]),
+                    "right_count": int(row["right_count"]),
+                    "wrong_count": int(row["wrong_count"]),
+                    "unresolved_count": int(row["unresolved_count"]),
+                    "problems": problems_raw,
+                }
+            )
+        except (ValueError, json.JSONDecodeError, ValidationError) as exc:
+            raise StorageError(f"corrupt SQLite row for library exercise snapshot: {exc}") from exc
+
+    def save_exercise_snapshot(self, snapshot: LibraryExerciseSnapshot) -> bool:
+        """Append one distinct observation; return whether a new row was written."""
+
+        with _write(self._conn, "save library exercise snapshot") as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO library_exercise_snapshots (
+                    snapshot_id, snapshot_sha, exercise_key, classroom_id, node_id,
+                    exercise_title, raw_sha, observed_at, extractor_version,
+                    problem_count, right_count, wrong_count, unresolved_count,
+                    problems_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(snapshot_id) DO NOTHING
+                """,
+                (
+                    snapshot.snapshot_id,
+                    snapshot.snapshot_sha,
+                    snapshot.exercise_key,
+                    snapshot.classroom_id,
+                    snapshot.node_id,
+                    snapshot.exercise_title,
+                    snapshot.raw_sha,
+                    time_key(snapshot.observed_at),
+                    snapshot.extractor_version,
+                    snapshot.problem_count,
+                    snapshot.right_count,
+                    snapshot.wrong_count,
+                    snapshot.unresolved_count,
+                    encode_json([problem.model_dump(mode="json") for problem in snapshot.problems]),
+                ),
+            )
+            return bool(cursor.rowcount)
+
+    def list_exercise_snapshots(
+        self,
+        classroom_id: str,
+        *,
+        exercise_key: str | None = None,
+    ) -> list[LibraryExerciseSnapshot]:
+        with _errors("list library exercise snapshots"):
+            if exercise_key is not None:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM library_exercise_snapshots
+                    WHERE classroom_id = ? AND exercise_key = ?
+                    ORDER BY observed_at DESC, snapshot_id DESC
+                    """,
+                    (classroom_id, exercise_key),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM library_exercise_snapshots
+                    WHERE classroom_id = ?
+                    ORDER BY observed_at DESC, snapshot_id DESC
+                    """,
+                    (classroom_id,),
+                ).fetchall()
+        return [self._snapshot_from_row(row) for row in rows]
+
+    @staticmethod
+    def _recall_attempt_from_row(row: sqlite3.Row) -> LibraryRecallAttempt:
+        try:
+            return LibraryRecallAttempt.model_validate(
+                {
+                    "attempt_id": str(row["attempt_id"]),
+                    "review_id": str(row["review_id"]),
+                    "classroom_id": str(row["classroom_id"]),
+                    "exercise_key": str(row["exercise_key"]),
+                    "problem_id": str(row["problem_id"]),
+                    "answered_at": datetime.fromisoformat(str(row["answered_at"])),
+                    "response": json.loads(str(row["response_json"])),
+                    "is_correct": bool(row["is_correct"]),
+                    "official_evidence_id": str(row["official_evidence_id"]),
+                    "grader_version": str(row["grader_version"]),
+                }
+            )
+        except (ValueError, json.JSONDecodeError, ValidationError) as exc:
+            raise StorageError(f"corrupt SQLite row for library recall attempt: {exc}") from exc
+
+    def save_recall_attempt(self, attempt: LibraryRecallAttempt) -> None:
+        with _write(self._conn, "save library recall attempt") as conn:
+            conn.execute(
+                """
+                INSERT INTO library_recall_attempts (
+                    attempt_id, review_id, classroom_id, exercise_key, problem_id,
+                    answered_at, response_json, is_correct, official_evidence_id,
+                    grader_version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    attempt.attempt_id,
+                    attempt.review_id,
+                    attempt.classroom_id,
+                    attempt.exercise_key,
+                    attempt.problem_id,
+                    time_key(attempt.answered_at),
+                    encode_json(list(attempt.response)),
+                    int(attempt.is_correct),
+                    attempt.official_evidence_id,
+                    attempt.grader_version,
+                ),
+            )
+
+    def list_recall_attempts(
+        self,
+        classroom_id: str,
+        *,
+        review_id: str | None = None,
+    ) -> list[LibraryRecallAttempt]:
+        with _errors("list library recall attempts"):
+            if review_id is None:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM library_recall_attempts
+                    WHERE classroom_id = ?
+                    ORDER BY answered_at, attempt_id
+                    """,
+                    (classroom_id,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM library_recall_attempts
+                    WHERE classroom_id = ? AND review_id = ?
+                    ORDER BY answered_at, attempt_id
+                    """,
+                    (classroom_id, review_id),
+                ).fetchall()
+        return [self._recall_attempt_from_row(row) for row in rows]
 
     def save_sync(self, record: LibrarySyncRecord) -> None:
         with _write(self._conn, "save library sync record") as conn:

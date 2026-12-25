@@ -3,9 +3,18 @@ from __future__ import annotations
 import copy
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
-from tests.library_exercise_samples import exercise_problems, exercise_raw
+from tests.library_exercise_samples import (
+    FONT_URL,
+    IMAGE_URL_ONE,
+    IMAGE_URL_TWO,
+    READABLE_TEXT,
+    exercise_problems,
+    exercise_raw,
+    readable_exercise_raw,
+)
 
 from yt_hw.adapters.library_extract import OfflineLibraryExtractor
 from yt_hw.application.ports.library import ExerciseExtraction
@@ -18,6 +27,9 @@ from yt_hw.domain.model.library import (
 from yt_hw.domain.rules.library import LIBRARY_EXERCISE_VERSION
 
 _OBSERVED = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+_FONT_BYTES = (
+    Path(__file__).parents[1] / "fixtures" / "fonts" / "obfuscated_sample.ttf"
+).read_bytes()
 
 
 def _parse(
@@ -25,6 +37,7 @@ def _parse(
     *,
     raw_sha: str = "a" * 64,
     observed_at: datetime = _OBSERVED,
+    font_bytes: bytes | None = None,
 ) -> ExerciseExtraction:
     extractor = OfflineLibraryExtractor()
     return extractor.parse_exercise(
@@ -36,6 +49,7 @@ def _parse(
         title="合成传统练习",
         raw_sha=raw_sha,
         observed_at=observed_at,
+        font_bytes=font_bytes,
     )
 
 
@@ -231,3 +245,79 @@ def test_unknown_or_malformed_entries_are_explicit_and_missing_ids_fail_closed()
 def test_invalid_exercise_payloads_raise_gateway_error(raw: bytes) -> None:
     with pytest.raises(GatewayError):
         _parse(raw)
+
+
+def test_readable_exercise_plans_font_and_images_without_exposing_urls() -> None:
+    raw = readable_exercise_raw()
+    parsed = _parse(raw)
+    assert [resource.kind.value for resource in parsed.resources] == [
+        "exercise_font",
+        "exercise_image",
+        "exercise_image",
+    ]
+    assert [resource.ordinal for resource in parsed.resources] == [1, 2, 3]
+    assert parsed.readability_issues == ()
+    judgement, single, *_ = parsed.problems
+    assert judgement.prompt == "合成判断 [图片]\n[动态字体]"
+    assert judgement.text_decoded is False
+    assert single.text_decoded is False
+    assert [image.ordinal for image in judgement.images] == [1]
+    assert [image.ordinal for image in single.images] == [1]
+    assert judgement.images[0].label == "合成图一"
+    assert judgement.images[0].asset_id == parsed.resources[1].asset_id
+    assert single.images[0].asset_id == parsed.resources[2].asset_id
+    assert all(problem.text_decoded for problem in parsed.problems[2:])
+
+    # URLs live only in the in-memory resource plan (field repr=False) and
+    # never enter the normalized models that are serialized to storage/JSON.
+    assert FONT_URL not in repr(parsed)
+    assert IMAGE_URL_ONE not in repr(parsed)
+    assert IMAGE_URL_TWO not in repr(parsed)
+    serialized = repr(parsed.problems) + parsed.exercise.model_dump_json()
+    assert "SYNTHETIC_FONT_SECRET" not in serialized
+    assert "SYNTHETIC_IMAGE_ONE_SECRET" not in serialized
+    assert "SYNTHETIC_IMAGE_TWO_SECRET" not in serialized
+
+
+def test_font_bytes_decode_body_and_options_even_when_plain_text_has_no_font() -> None:
+    parsed = _parse(readable_exercise_raw(), font_bytes=_FONT_BYTES)
+    judgement, single, *_ = parsed.problems
+    assert parsed.readability_issues == ()
+    assert judgement.text_decoded is True and single.text_decoded is True
+    assert judgement.prompt == f"合成判断 [图片]\n{READABLE_TEXT}"
+    assert single.options[0].text == READABLE_TEXT
+    assert single.options[1].text == "乙"
+    assert READABLE_TEXT not in _parse().problems[0].prompt
+
+
+def test_rotating_font_url_token_is_a_new_encryption_variant_identity() -> None:
+    first = _parse(readable_exercise_raw())
+    rotated_raw = readable_exercise_raw().replace(
+        b"exam_font_0123456789abcdef.ttf",
+        b"exam_font_abcdef0123456789.ttf",
+    )
+    second = _parse(rotated_raw)
+    first_font, second_font = first.resources[0], second.resources[0]
+    assert first_font.url != second_font.url
+    assert first_font.asset_id != second_font.asset_id
+    assert first_font.url not in repr(first)
+    assert second_font.asset_id not in repr(first.problems)
+
+
+def test_invalid_or_undecodable_font_falls_back_to_safe_marker() -> None:
+    invalid = _parse(readable_exercise_raw(), font_bytes=b"not-a-font")
+    assert invalid.readability_issues == ("exercise_font_decode_failed",)
+    assert invalid.problems[0].text_decoded is False
+    assert invalid.problems[0].prompt == "合成判断 [图片]\n[动态字体]"
+    assert "not-a-font" not in invalid.problems[0].prompt
+
+    # Valid font with an unrelated non-ASCII cipher character must fail closed.
+    unknown_payload = json.loads(exercise_raw())
+    unknown_payload["data"]["problems"][0]["content"]["Body"] = (
+        '<span class="xuetangx-com-encrypted-font">龘</span>'
+    )
+    unknown_raw = json.dumps(unknown_payload, ensure_ascii=False).encode("utf-8")
+    unknown = _parse(unknown_raw, font_bytes=_FONT_BYTES)
+    assert unknown.readability_issues == ("exercise_font_decode_failed",)
+    assert unknown.problems[0].prompt == "[动态字体]"
+    assert "龘" not in unknown.problems[0].prompt

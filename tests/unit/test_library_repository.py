@@ -24,12 +24,16 @@ from yt_hw.domain.model.library import (
     LibraryAssetStatus,
     LibraryChapter,
     LibraryDocument,
+    LibraryExerciseAsset,
+    LibraryExerciseSnapshot,
     LibraryExtractionStatus,
     LibraryMaterial,
     LibraryMaterialKind,
     LibraryNode,
     LibraryNodeKind,
     LibraryProblemType,
+    LibraryRecallAttempt,
+    LibrarySnapshotProblem,
     LibrarySyncRecord,
 )
 
@@ -587,4 +591,313 @@ def test_exercise_review_tables_are_separate_and_evidence_append_only(tmp_path: 
             conn.execute(
                 "DELETE FROM library_answer_evidence WHERE evidence_id = ?",
                 (evidence_current[0].evidence_id,),
+            )
+
+
+def test_schema_v3_exercise_rows_migrate_to_v4_with_fail_closed_text_defaults(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "v3.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        for statement in (
+            *migrations._SCHEMA_V1,
+            *migrations._SCHEMA_V2,
+            *migrations._SCHEMA_V3,
+        ):
+            conn.execute(statement)
+        conn.execute(
+            """
+            INSERT INTO library_exercises (
+                exercise_key, classroom_id, node_id, exercise_id, sku_id, title,
+                raw_sha, problem_count, objective_count, official_key_count,
+                revealed_key_count, missing_key_count, subjective_count,
+                unknown_count, malformed_key_count, extractor_version, observed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "900001:93000004",
+                COURSE_A.classroom_id,
+                "93000004",
+                "95000001",
+                "200002",
+                "合成旧练习",
+                "a" * 64,
+                1,
+                1,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                "library-exercises-v1",
+                T0.isoformat(),
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO library_exercise_problems (
+                exercise_key, problem_id, ordinal, problem_index, problem_type,
+                raw_type, type_text, score, prompt, options_json, blanks_json,
+                max_attempts, attempts_used, is_right, is_show_answer,
+                answer_status, official_key_kind, official_key_json,
+                official_evidence_id, history_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "900001:93000004",
+                "97000101",
+                1,
+                1,
+                "judgement",
+                "Judgement",
+                "判断题",
+                2.0,
+                "旧预览 [动态字体]",
+                "[]",
+                "[]",
+                3,
+                1,
+                1,
+                1,
+                "available_correct",
+                "selection_values",
+                '{"kind":"selection_values","values":["true"],"blanks":[]}',
+                None,
+                '{"selected_answers":["true"],"blank_answers":[],"subjective_answer":null}',
+            ),
+        )
+        conn.execute("PRAGMA user_version = 3")
+        conn.commit()
+    finally:
+        conn.close()
+
+    with SqliteLibraryStore(db_path) as store:
+        problems = store.list_exercise_problems("900001:93000004")
+        assert len(problems) == 1
+        migrated = problems[0]
+        assert migrated.prompt == "旧预览 [动态字体]"
+        assert migrated.text_decoded is False
+        assert migrated.images == ()
+        assert migrated.attempt_history.selected_answers == ("true",)
+    with sqlite3.connect(db_path) as verify:
+        assert verify.execute("PRAGMA user_version").fetchone()[0] == migrations.SCHEMA_VERSION
+        for table in (
+            "library_exercise_assets",
+            "library_exercise_snapshots",
+            "library_recall_attempts",
+        ):
+            assert (
+                verify.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                    (table,),
+                ).fetchone()
+                is not None
+            )
+        columns = {row[1] for row in verify.execute("PRAGMA table_info(library_exercise_problems)")}
+        assert {"text_decoded", "images_json"} <= columns
+
+
+def test_v4_exercise_assets_snapshots_and_recall_attempts_are_bounded_and_append_only(
+    tmp_path: Path,
+) -> None:
+    cid = COURSE_A.classroom_id
+    db_path = tmp_path / "state.db"
+    node = LibraryNode(
+        node_id="93000004",
+        chapter_id="92000001",
+        chapter_title="合成章一",
+        chapter_position=1,
+        position=1,
+        position_path=(1,),
+        depth=1,
+        title="合成传统练习",
+        leaf_type=6,
+        kind=LibraryNodeKind.EXERCISE,
+        source={"id": 93000004, "leaf_type": 6},
+    )
+    with SqliteLibraryStore(db_path) as store:
+        store.replace_tree(
+            cid,
+            (LibraryChapter(chapter_id="92000001", title="合成章一", position=1),),
+            (node,),
+            T0,
+        )
+        parsed = _exercise_extraction()
+        store.replace_exercise(
+            parsed.exercise,
+            list(parsed.problems),
+            list(parsed.evidence),
+        )
+        font = LibraryExerciseAsset(
+            asset_id="exa_font",
+            exercise_key=parsed.exercise.exercise_key,
+            kind=LibraryAssetKind.EXERCISE_FONT,
+            ordinal=1,
+            source_host="fe-static-yuketang.yuketang.cn",
+            source_fingerprint="f" * 64,
+            updated_at=T0,
+        )
+        image = LibraryExerciseAsset(
+            asset_id="exa_image",
+            exercise_key=parsed.exercise.exercise_key,
+            kind=LibraryAssetKind.EXERCISE_IMAGE,
+            ordinal=2,
+            source_host="rain-oplat.xuetangx.com",
+            source_fingerprint="1" * 64,
+            updated_at=T0,
+        )
+        store.replace_exercise_assets(parsed.exercise.exercise_key, [font, image])
+        listed = store.list_exercise_assets(parsed.exercise.exercise_key)
+        assert [asset.asset_id for asset in listed] == ["exa_font", "exa_image"]
+        assert all(asset.status is LibraryAssetStatus.PENDING for asset in listed)
+
+        ready_font = font.model_copy(
+            update={
+                "status": LibraryAssetStatus.READY,
+                "blob_sha": "b" * 64,
+                "media_type": "application/octet-stream",
+                "size_bytes": 10,
+            }
+        )
+        store.update_exercise_asset(ready_font)
+        replaced = store.list_exercise_assets(parsed.exercise.exercise_key)
+        assert [asset.asset_id for asset in replaced] == ["exa_font", "exa_image"]
+        assert replaced[0].blob_sha == "b" * 64
+
+        # Replanning preserves a compatible READY font, removes images no
+        # longer referenced, and resets a changed fingerprint to PENDING.
+        changed_image = image.model_copy(
+            update={
+                "asset_id": "exa_image_new",
+                "source_fingerprint": "2" * 64,
+                "ordinal": 2,
+            }
+        )
+        store.replace_exercise_assets(
+            parsed.exercise.exercise_key,
+            [font.model_copy(update={"source_fingerprint": "f" * 64}), changed_image],
+        )
+        preserved = store.list_exercise_assets(parsed.exercise.exercise_key)
+        assert [asset.asset_id for asset in preserved] == ["exa_font", "exa_image_new"]
+        assert preserved[0].status is LibraryAssetStatus.READY
+        assert preserved[0].blob_sha == "b" * 64
+        assert preserved[1].status is LibraryAssetStatus.PENDING
+        changed_font = font.model_copy(update={"source_fingerprint": "e" * 64})
+        store.replace_exercise_assets(
+            parsed.exercise.exercise_key,
+            [changed_font, changed_image],
+        )
+        assert (
+            store.list_exercise_assets(parsed.exercise.exercise_key)[0].status
+            is LibraryAssetStatus.PENDING
+        )
+        with pytest.raises(StorageError, match="does not exist"):
+            store.update_exercise_asset(font.model_copy(update={"asset_id": "exa_other"}))
+
+        problem = parsed.problems[0]
+        snapshot_problem = LibrarySnapshotProblem(
+            problem_id=problem.problem_id,
+            ordinal=problem.ordinal,
+            problem_index=problem.problem_index,
+            problem_type=problem.problem_type,
+            raw_type=problem.raw_type,
+            type_text=problem.type_text,
+            score=problem.score,
+            prompt=problem.prompt,
+            options=problem.options,
+            blanks=problem.blanks,
+            images=problem.images,
+            text_decoded=problem.text_decoded,
+            answer_status=problem.answer_status,
+            official_evidence_id=problem.official_evidence_id,
+            official_key=problem.official_key,
+            attempts_used=problem.attempts_used,
+            max_attempts=problem.max_attempts,
+            is_right=problem.is_right,
+            is_show_answer=problem.is_show_answer,
+            attempt_history=problem.attempt_history,
+        )
+        snapshot = LibraryExerciseSnapshot(
+            snapshot_id="lsnap_one",
+            snapshot_sha="a" * 64,
+            exercise_key=parsed.exercise.exercise_key,
+            classroom_id=cid,
+            node_id=node.node_id,
+            exercise_title=parsed.exercise.title,
+            raw_sha=parsed.exercise.raw_sha,
+            observed_at=T0,
+            extractor_version=parsed.exercise.extractor_version,
+            problem_count=1,
+            right_count=1,
+            wrong_count=0,
+            unresolved_count=0,
+            problems=(snapshot_problem,),
+        )
+        assert store.save_exercise_snapshot(snapshot) is True
+        assert store.save_exercise_snapshot(snapshot) is False
+        later = snapshot.model_copy(
+            update={
+                "snapshot_id": "lsnap_two",
+                "snapshot_sha": "b" * 64,
+                "observed_at": T0 + timedelta(days=1),
+                "wrong_count": 1,
+                "right_count": 0,
+            }
+        )
+        assert store.save_exercise_snapshot(later) is True
+        snapshots = store.list_exercise_snapshots(
+            cid,
+            exercise_key=parsed.exercise.exercise_key,
+        )
+        assert [item.snapshot_id for item in snapshots] == ["lsnap_two", "lsnap_one"]
+        assert snapshots[1].problems[0].prompt == snapshot_problem.prompt
+        assert snapshots[0].problems[0].official_key == snapshot_problem.official_key
+
+        evidence_id = parsed.evidence[0].evidence_id
+        attempt = LibraryRecallAttempt(
+            attempt_id="lra_one",
+            review_id=f"{parsed.exercise.exercise_key}#{problem.problem_id}",
+            classroom_id=cid,
+            exercise_key=parsed.exercise.exercise_key,
+            problem_id=problem.problem_id,
+            answered_at=T0,
+            response=("true",),
+            is_correct=True,
+            official_evidence_id=evidence_id,
+            grader_version="library-recall-v1",
+        )
+        store.save_recall_attempt(attempt)
+        assert store.list_recall_attempts(cid) == [attempt]
+        assert store.list_recall_attempts(cid, review_id=attempt.review_id) == [attempt]
+        assert store.list_recall_attempts(cid, review_id="missing#id") == []
+        with pytest.raises(StorageError):
+            store.save_recall_attempt(attempt)
+        bad_evidence = attempt.model_copy(
+            update={"attempt_id": "lra_bad", "official_evidence_id": "missing"}
+        )
+        with pytest.raises(StorageError):
+            store.save_recall_attempt(bad_evidence)
+
+    with sqlite3.connect(db_path) as conn:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(
+                "UPDATE library_exercise_snapshots SET wrong_count = 99 WHERE snapshot_id = ?",
+                ("lsnap_one",),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(
+                "DELETE FROM library_exercise_snapshots WHERE snapshot_id = ?",
+                ("lsnap_one",),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(
+                "UPDATE library_recall_attempts SET is_correct = 0 WHERE attempt_id = ?",
+                ("lra_one",),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(
+                "DELETE FROM library_recall_attempts WHERE attempt_id = ?",
+                ("lra_one",),
             )

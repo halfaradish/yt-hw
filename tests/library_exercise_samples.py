@@ -4,6 +4,21 @@ from __future__ import annotations
 
 import json
 
+FONT_URL = (
+    "https://fe-static-yuketang.yuketang.cn/synthetic/"
+    "exam_font_0123456789abcdef.ttf?signature=SYNTHETIC_FONT_SECRET"
+)
+IMAGE_URL_ONE = (
+    "https://rain-oplat.xuetangx.com/synthetic/"
+    "first-image-0123456789abcdef.png?signature=SYNTHETIC_IMAGE_ONE_SECRET"
+)
+IMAGE_URL_TWO = (
+    "https://rain-oplat.xuetangx.com/synthetic/"
+    "second-image-abcdef0123456789.png?signature=SYNTHETIC_IMAGE_TWO_SECRET"
+)
+READABLE_CIPHER = "甲乙丙丁戊己庚辛壬癸"
+READABLE_TEXT = "乙丙丁戊己庚辛壬癸甲"
+
 
 def exercise_problems() -> list[dict[str, object]]:
     """Five synthetic problems covering keys, revealed keys and missing cases."""
@@ -142,4 +157,22 @@ def exercise_raw(
             "problems": problems if problems is not None else exercise_problems(),
         },
     }
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def readable_exercise_raw() -> bytes:
+    """Synthetic exercise with an allowlisted font URL and two signed image URLs."""
+
+    payload = json.loads(exercise_raw())
+    data = payload["data"]
+    data["font"] = FONT_URL
+    problems = data["problems"]
+    problems[0]["content"]["Body"] = (
+        f'<p>合成判断 <img src="{IMAGE_URL_ONE}" alt="合成图一"></p>'
+        f'<span class="xuetangx-com-encrypted-font">{READABLE_CIPHER}</span>'
+    )
+    problems[1]["content"]["Body"] = f'<p>合成单选 <img src="{IMAGE_URL_TWO}" alt="合成图二"></p>'
+    problems[1]["content"]["Options"][0]["value"] = (
+        f'<span class="xuetangx-com-encrypted-font">{READABLE_CIPHER}</span>'
+    )
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

@@ -6,7 +6,7 @@ session but cannot submit homework, sit exams or mutate course progress.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
@@ -16,15 +16,19 @@ from yt_hw.domain.model.course import CourseSummary
 from yt_hw.domain.model.library import (
     LibraryAnswerEvidence,
     LibraryAsset,
+    LibraryAssetKind,
     LibraryCards,
     LibraryChapter,
     LibraryDocument,
     LibraryExercise,
+    LibraryExerciseAsset,
     LibraryExerciseProblem,
+    LibraryExerciseSnapshot,
     LibraryExtractionStatus,
     LibraryLeaf,
     LibraryMaterial,
     LibraryNode,
+    LibraryRecallAttempt,
     LibrarySyncRecord,
 )
 
@@ -128,6 +132,18 @@ class ExerciseExtraction:
     exercise: LibraryExercise
     problems: tuple[LibraryExerciseProblem, ...]
     evidence: tuple[LibraryAnswerEvidence, ...]
+    resources: tuple[ExerciseResourcePlan, ...] = ()
+    readability_issues: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ExerciseResourcePlan:
+    """In-memory URL-bearing plan; never persisted or rendered as JSON."""
+
+    asset_id: str
+    kind: LibraryAssetKind
+    ordinal: int
+    url: str = field(repr=False)
 
 
 class ContentExtractor(Protocol):
@@ -148,6 +164,7 @@ class ContentExtractor(Protocol):
         title: str,
         raw_sha: str,
         observed_at: datetime,
+        font_bytes: bytes | None = None,
     ) -> ExerciseExtraction: ...
 
 
@@ -230,5 +247,33 @@ class LibraryStore(Protocol):
     def list_exercise_problems(self, exercise_key: str) -> list[LibraryExerciseProblem]: ...
 
     def list_answer_evidence(self, exercise_key: str) -> list[LibraryAnswerEvidence]: ...
+
+    def list_exercise_assets(self, exercise_key: str) -> list[LibraryExerciseAsset]: ...
+
+    def replace_exercise_assets(
+        self,
+        exercise_key: str,
+        assets: list[LibraryExerciseAsset],
+    ) -> None: ...
+
+    def update_exercise_asset(self, asset: LibraryExerciseAsset) -> None: ...
+
+    def save_exercise_snapshot(self, snapshot: LibraryExerciseSnapshot) -> bool: ...
+
+    def list_exercise_snapshots(
+        self,
+        classroom_id: str,
+        *,
+        exercise_key: str | None = None,
+    ) -> list[LibraryExerciseSnapshot]: ...
+
+    def save_recall_attempt(self, attempt: LibraryRecallAttempt) -> None: ...
+
+    def list_recall_attempts(
+        self,
+        classroom_id: str,
+        *,
+        review_id: str | None = None,
+    ) -> list[LibraryRecallAttempt]: ...
 
     def save_sync(self, record: LibrarySyncRecord) -> None: ...

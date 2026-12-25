@@ -49,7 +49,7 @@ src/yt_hw/
     ports/                 BlobStore / StateStore / YuketangGateway / AnswerSolver / Clock / Sleeper
                            library: 只读 LibraryGateway / LibraryStore / ResourceFetcher / ContentExtractor
     usecases/              course / planning / ingest / questions / propose / review / submit / reconcile / run / report
-                           library (同步、目录、传统练习分类/复习、离线提取/检索/导出)
+                           library (同步、目录、传统练习分类/资源解码/复习、主动回忆/快照、离线提取/检索/导出)
     results.py             CLI/JSON 边界 DTO
   adapters/
     font/                  Noto 轮廓索引 + 密文字体解码
@@ -58,7 +58,7 @@ src/yt_hw/
     solver/                ManualSolver、AgentAnswerSolver、OpenAICompatibleSolver
     library_download.py    无 Cookie 公开资源流式 GET（角色主机白名单/重定向/预算/哈希）
     library_extract.py     OOXML PPTX、旧 CFB/PPT 记录与在线课件 JSON 文本提取
-    library_exercise.py    传统练习官方字段/状态分类、证据与个人历史规范化（纯离线）
+    library_exercise.py    传统练习官方字段/状态分类、证据/历史规范化与字体/图片资源计划（纯离线解析）
     skill_bundle.py        定位随包分发的 skill、导出到 Agent skills 目录
     system/ http.py        时钟/睡眠、公开资源下载
   prompts/solve_v1.md       LLM 系统提示（版本化）
@@ -67,7 +67,7 @@ src/yt_hw/
 tests/
   factories.py, fakes.py   合成数据/内存网关/求解器
   library_samples.py       合成 PPTX/OLE 流构造器（不含真实课件）
-  library_exercise_samples.py 合成传统练习响应（官方答案/个人尝试/密文与 URL 哨兵）
+  library_exercise_samples.py 合成传统练习响应（官方答案/个人尝试/可解码字体与 URL 哨兵）
   contract/                normalize 与 client 契约，全部合成数据
   unit/                    domain、存储、字体、求解器、用案例、CLI
   fixtures/fonts/          OFL 来源的 10 个字形小字体（密文轮换）
@@ -81,7 +81,8 @@ skills/yt-hw-library/     只读资料库 skill（同步→复习/提取/检索/
 - 领域规则先用纯函数测试；不要在 adapter 里再实现一套策略。
 - 任何新增提交路径都必须复用 `SubmitAttemptService` 的
   prepared -> POST -> GET 流程，不得在 adapter 内重试 POST。
-- 迁移只向 `PRAGMA user_version` 递增；不要改写已发布迁移。只追加表由触发器保护。
+- 迁移只向 `PRAGMA user_version` 递增；不要改写已发布迁移。官方证据、练习观察快照与回忆
+  尝试只追加并由触发器保护；schema v4 的当前练习表可替换但旧快照必须可读。
 - 所有测试数据用 `tests/factories.py` / `tests/fakes.py` 造合成 ID（`p-1001`、
   `900001` 等）。**不要把真实课堂/学校 ID、Cookie、Chrome profile、原始作答或平台
   返回的字体复制进仓库。**
@@ -101,7 +102,10 @@ skills/yt-hw-library/     只读资料库 skill（同步→复习/提取/检索/
   `LazyLibraryGateway` 保证不实例化浏览器。提取器版本变化要同步 bump
   `LIBRARY_DOCUMENT_VERSION`（资料文本）或 `LIBRARY_EXERCISE_VERSION`（传统练习复习）并更新
   `skills/yt-hw-library/references/cli-contract.md`；个人 `my_answer(s)` 永不传给官方键
-  分类纯函数，官方证据表只追加，`library_answer_evidence` 的 UPDATE/DELETE 由触发器拒绝。
+  分类纯函数，官方证据/练习快照/回忆尝试表只追加，其 UPDATE/DELETE 由触发器拒绝；
+  资料与练习字体/图片共享下载预算，练习资源角色白名单只从内存 URL 计划进入下载器，源 URL
+  不得进入领域模型、JSON、SQLite 或导出。主动回忆只写 `library_recall_attempts`，不能导入
+  作业提交用例或产生平台写请求。
   新增或修改官方状态/题型规则时先补纯函数矩阵与合成响应规范化测试；
   不要把签名 URL、真实课程 ID 或原始响应放进夹具/清单/测试快照。
 - 真实浏览器探测用临时 `YT_HW_HOME` 和本机已有的登录态副本；结束即删，不写入仓库，
@@ -124,9 +128,10 @@ uv run python scripts/build_outline_index.py --font .\NotoSansSC[wght].ttf
 `%LOCALAPPDATA%\yt-hw`）。其中：
 
 - `state.db`（SQLite，WAL 文件也在）：状态、提案、确认、尝试、结果、events；以及
-  `library_*` 章节/资料/资源/派生文本/同步记录、传统练习当前视图与不可变官方答案证据
+   `library_*` 章节/资料/资源/派生文本/同步记录、传统练习当前视图与不可变官方答案证据、
+   schema v4 练习字体/图片资源、练习观察快照和主动回忆尝试
 - `blobs/`：内容寻址的作业原文、字体、图片与提交响应；资料库原始响应、传统练习响应、
-  课件原件、整页图/图片
+  练习字体与题干图片、课件原件、整页图/图片
 - `chrome-profile/`：专用浏览器 profile（含登录 Cookie）
 
 这些都属于个人敏感数据，`.gitignore` 只做最低限度防误提交；发布前务必检查

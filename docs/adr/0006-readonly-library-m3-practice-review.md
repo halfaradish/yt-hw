@@ -1,6 +1,8 @@
 # ADR 0006：只读课程资料库 M3——传统练习官方证据与复习查询
 
-- 状态：已采纳并实现（M3 传统练习；旧式考试跨域结果仍延期，M4 视频未实现）
+- 状态：已采纳并实现（M3 传统练习；字体/图片占位与复习由
+  [ADR 0007](0007-readonly-library-v02-review-loop.md) 扩展；旧式考试跨域结果仍延期，
+  M4 视频未实现）
 - 日期：2026-12-25
 - 依据：[ADR 0004](0004-readonly-library-m0-contracts.md)、[ADR 0005](0005-readonly-library-m1-m2.md)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import Field
 
@@ -17,15 +18,18 @@ from yt_hw.domain.model.enums import (
 )
 from yt_hw.domain.model.library import (
     LibraryAnswerKeyStatus,
+    LibraryAssetStatus,
     LibraryAttemptHistory,
     LibraryExercise,
     LibraryExerciseBlank,
     LibraryExerciseOption,
+    LibraryExerciseSnapshot,
     LibraryExtractionStatus,
     LibraryMaterialKind,
     LibraryNodeKind,
     LibraryOfficialKey,
     LibraryProblemType,
+    LibraryRecallAttempt,
 )
 from yt_hw.domain.model.outcome import Outcome, OutcomeRow
 from yt_hw.domain.model.problem import Blank, Option, Problem
@@ -210,6 +214,11 @@ class LibrarySyncReport(DomainModel):
     practice_subjective: int = 0
     practice_unknown: int = 0
     practice_malformed_keys: int = 0
+    practice_text_readable: int = 0
+    practice_text_unreadable: int = 0
+    practice_assets_ready: int = 0
+    practice_assets_failed: int = 0
+    practice_assets_deferred: int = 0
     issues: tuple[LibraryIssue, ...] = ()
 
 
@@ -302,6 +311,7 @@ class LibraryExportReport(DomainModel):
     practice_exercises: int = 0
     practice_problems: int = 0
     practice_official_keys: int = 0
+    practice_images_copied: int = 0
 
 
 class LibraryPracticeReport(DomainModel):
@@ -309,6 +319,20 @@ class LibraryPracticeReport(DomainModel):
 
     classroom_id: str
     exercises: tuple[LibraryExercise, ...] = ()
+
+
+class LibraryReviewImage(DomainModel):
+    """An occurrence of an archived exercise image in readable review output."""
+
+    ordinal: int = Field(ge=1)
+    asset_id: str
+    label: str | None = None
+    status: LibraryAssetStatus = LibraryAssetStatus.PENDING
+    blob_sha: str | None = None
+    media_type: str | None = None
+    size_bytes: int | None = Field(default=None, ge=0)
+    error_code: str | None = None
+    export_path: str | None = None
 
 
 class LibraryReviewItem(DomainModel):
@@ -336,6 +360,8 @@ class LibraryReviewItem(DomainModel):
     official_key: LibraryOfficialKey | None = None
     official_evidence_id: str | None = None
     attempt_history: LibraryAttemptHistory = Field(default_factory=LibraryAttemptHistory)
+    images: tuple[LibraryReviewImage, ...] = ()
+    text_decoded: bool = True
 
 
 class LibraryReviewReport(DomainModel):
@@ -350,4 +376,83 @@ class LibraryReviewReport(DomainModel):
     revealed_keys: int = 0
     missing_keys: int = 0
     subjective_or_unknown: int = 0
+    decoded_text_problems: int = 0
+    undecoded_text_problems: int = 0
+    images_ready: int = 0
+    images_unavailable: int = 0
     items: tuple[LibraryReviewItem, ...] = ()
+
+
+class LibraryRecallQueueItem(DomainModel):
+    """Question-only active-recall card: never includes official key or history."""
+
+    review_id: str
+    exercise_key: str
+    node_id: str
+    exercise_id: str
+    exercise_title: str
+    problem_id: str
+    ordinal: int
+    problem_index: int
+    problem_type: LibraryProblemType
+    raw_type: str | None = None
+    type_text: str
+    score: float | None = None
+    prompt: str = ""
+    options: tuple[LibraryExerciseOption, ...] = ()
+    blanks: tuple[LibraryExerciseBlank, ...] = ()
+    images: tuple[LibraryReviewImage, ...] = ()
+    text_decoded: bool = True
+    review_attempts: int = 0
+    review_streak: int = 0
+    last_reviewed_at: datetime | None = None
+    last_is_correct: bool | None = None
+    next_due_at: datetime | None = None
+    is_due: bool = True
+
+
+class LibraryRecallQueueReport(DomainModel):
+    classroom_id: str
+    exercise_filter: str | None = None
+    problem_type: LibraryProblemType | None = None
+    keyword: str | None = None
+    include_not_due: bool = False
+    now: datetime
+    total_keyed: int = 0
+    total_due: int = 0
+    returned: int = 0
+    items: tuple[LibraryRecallQueueItem, ...] = ()
+
+
+class LibraryRecallOutcome(DomainModel):
+    review_id: str
+    exercise_key: str
+    node_id: str
+    exercise_id: str
+    exercise_title: str
+    problem_id: str
+    action: Literal["graded", "revealed"]
+    is_correct: bool | None = None
+    response: tuple[str, ...] = ()
+    graded_at: datetime | None = None
+    official_key: LibraryOfficialKey | None = None
+    official_evidence_id: str | None = None
+    answer_status: LibraryAnswerKeyStatus
+    images: tuple[LibraryReviewImage, ...] = ()
+    text_decoded: bool = True
+    review_attempts: int = 0
+    review_streak: int = 0
+    last_reviewed_at: datetime | None = None
+    last_is_correct: bool | None = None
+    next_due_at: datetime | None = None
+
+
+class LibrarySnapshotReport(DomainModel):
+    classroom_id: str
+    exercise_filter: str | None = None
+    wrong_only: bool = False
+    total_snapshots: int = 0
+    returned: int = 0
+    snapshots: tuple[LibraryExerciseSnapshot, ...] = ()
+    total_recall_attempts: int = 0
+    recall_attempts: tuple[LibraryRecallAttempt, ...] = ()

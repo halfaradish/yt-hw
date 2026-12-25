@@ -26,8 +26,11 @@ from yt_hw.application.results import (
     LibraryExportReport,
     LibraryExtractionReport,
     LibraryPracticeReport,
+    LibraryRecallOutcome,
+    LibraryRecallQueueReport,
     LibraryReviewReport,
     LibrarySearchReport,
+    LibrarySnapshotReport,
     LibrarySyncReport,
     QuestionAssignment,
     ReconcileReport,
@@ -54,6 +57,7 @@ from yt_hw.domain.model.enums import (
 )
 from yt_hw.domain.model.library import (
     LibraryAnswerKeyStatus,
+    LibraryAssetStatus,
     LibraryExtractionStatus,
     LibraryNodeKind,
     LibraryOfficialKey,
@@ -792,6 +796,11 @@ def _render_library_sync(report: LibrarySyncReport) -> None:
         f"载荷异常 {report.practice_malformed_keys}"
     )
     typer.echo(
+        f"复习资源：文本已解码 {report.practice_text_readable}｜未解码 "
+        f"{report.practice_text_unreadable}｜资源就绪 {report.practice_assets_ready}｜"
+        f"失败 {report.practice_assets_failed}｜延期 {report.practice_assets_deferred}"
+    )
+    typer.echo(
         f"资源：可离线 {report.assets_ready}｜失败 {report.assets_failed}｜"
         f"延期 {report.assets_deferred}｜待下载 {report.assets_pending}"
     )
@@ -938,10 +947,16 @@ def _render_library_review(report: LibraryReviewReport) -> None:
             f"｜{_LIBRARY_ANSWER_STATUS_LABELS[item.answer_status]}"
         )
         if item.prompt:
+            prefix = "题目（已解码）" if item.text_decoded else "题目预览（未解码）"
             for line in item.prompt.splitlines():
-                typer.echo(f"  题目预览：{line}")
+                typer.echo(f"  {prefix}：{line}")
         for option in item.options:
             typer.echo(f"  选项 {option.key}：{option.text}")
+        for image in item.images:
+            status = "已归档" if image.status is LibraryAssetStatus.READY else "未归档"
+            typer.echo(
+                f"  图片 #{image.ordinal}：{status}（{image.error_code or image.status.value}）"
+            )
         if item.official_key is not None:
             typer.echo(f"  官方答案：{_official_key_text(item.official_key)}")
         else:
@@ -961,6 +976,120 @@ def _render_library_review(report: LibraryReviewReport) -> None:
             + f"｜尝试 {item.attempts_used}/"
             + (str(item.max_attempts) if item.max_attempts is not None else "不限")
         )
+
+
+def _render_library_recall_queue(report: LibraryRecallQueueReport) -> None:
+    typer.echo(
+        f"主动回忆：可评分 {report.total_keyed} 题｜当前到期 {report.total_due} 题｜"
+        f"显示 {len(report.items)} 题（本输出不含官方答案或个人历史）"
+    )
+    if not report.items:
+        typer.echo("当前没有到期的可评分题目；稍后再试或加 --include-not-due 查看全部。")
+        return
+    for item in report.items:
+        typer.echo(
+            f"\n- {item.exercise_title}｜第 {item.problem_index} 题"
+            f"｜{_LIBRARY_PROBLEM_TYPE_LABELS[item.problem_type]}"
+            f"｜复习 ID：{item.review_id}"
+        )
+        for line in (item.prompt or "（题干未提取）").splitlines():
+            typer.echo(f"  {line}")
+        for option in item.options:
+            typer.echo(f"  选项 {option.key}：{option.text}")
+        for blank in item.blanks:
+            typer.echo(
+                f"  第 {blank.number} 空（分值 {blank.score if blank.score is not None else '?'}）"
+            )
+        for image in item.images:
+            status = "已归档" if image.status is LibraryAssetStatus.READY else "未归档"
+            typer.echo(f"  图片 #{image.ordinal}：{status}")
+        typer.echo(
+            f"  已复习 {item.review_attempts} 次｜连续正确 {item.review_streak}｜"
+            + (
+                "本次到期"
+                if item.is_due
+                else f"下次复习 {item.next_due_at.isoformat() if item.next_due_at else '?'}"
+            )
+        )
+        typer.echo(
+            f'  作答：yt-hw library recall --review-id "{item.review_id}" --answer "<答案>" '
+            "--json；查看官方答案：加 --reveal"
+        )
+
+
+def _render_library_recall_outcome(outcome: LibraryRecallOutcome) -> None:
+    if outcome.action == "graded":
+        typer.echo(
+            f"回忆评分：{'正确' if outcome.is_correct else '错误'}｜"
+            f"你的作答：{' / '.join(outcome.response)}"
+        )
+    else:
+        typer.echo("已按 --reveal 显式揭示官方证据：")
+    typer.echo(
+        f"复习 ID：{outcome.review_id}｜"
+        f"状态：{_LIBRARY_ANSWER_STATUS_LABELS[outcome.answer_status]}"
+    )
+    if outcome.official_key is not None:
+        typer.echo(f"官方答案：{_official_key_text(outcome.official_key)}")
+    else:
+        typer.echo(f"官方答案：无（{outcome.answer_status.value}）")
+    for image in outcome.images:
+        status = "已归档" if image.status is LibraryAssetStatus.READY else "未归档"
+        typer.echo(f"图片 #{image.ordinal}：{status}")
+    typer.echo(
+        f"累计复习 {outcome.review_attempts} 次｜连续正确 {outcome.review_streak}｜"
+        + (
+            f"下次复习 {outcome.next_due_at.isoformat()}"
+            if outcome.next_due_at
+            else "尚未安排下次复习"
+        )
+    )
+
+
+def _render_library_history(report: LibrarySnapshotReport) -> None:
+    typer.echo(
+        f"练习观察快照：匹配 {report.total_snapshots} 条，显示 {report.returned} 条"
+        + ("（只看有错误答法的快照）" if report.wrong_only else "")
+    )
+    if not report.snapshots and not report.recall_attempts:
+        typer.echo("没有匹配的观察快照；请先运行 yt-hw library sync。")
+        return
+    for snapshot in report.snapshots:
+        typer.echo(
+            f"\n- {snapshot.observed_at.isoformat()}｜{snapshot.exercise_title}"
+            f"｜快照 {snapshot.snapshot_id}｜题 {snapshot.problem_count}｜错 {snapshot.wrong_count}"
+            f"｜对 {snapshot.right_count}｜未判 {snapshot.unresolved_count}"
+        )
+        for problem in snapshot.problems:
+            typer.echo(
+                f"  · 第 {problem.problem_index} 题（{problem.problem_id}）"
+                f"｜{problem.answer_status.value}｜个人历史："
+                + _snapshot_history_text(problem.attempt_history)
+            )
+            if problem.prompt:
+                first_line = problem.prompt.splitlines()[0]
+                if first_line:
+                    typer.echo(f"    题面：{first_line[:160]}")
+            if problem.official_key is not None:
+                typer.echo(f"    官方答案：{_official_key_text(problem.official_key)}")
+    typer.echo(f"\n主动回忆作答记录：{report.total_recall_attempts} 条（最新在前）")
+    for attempt in report.recall_attempts:
+        typer.echo(
+            f"- {attempt.answered_at.isoformat()}｜{attempt.review_id}｜"
+            f"{'正确' if attempt.is_correct else '错误'}｜作答：{' / '.join(attempt.response)}"
+        )
+
+
+def _snapshot_history_text(history: Any) -> str:
+    parts: list[str] = []
+    if history.selected_answers:
+        parts.append("选择：" + " / ".join(history.selected_answers))
+    parts.extend(
+        f"第 {blank.number} 空：{blank.answer or '（空）'}" for blank in history.blank_answers
+    )
+    if history.subjective_answer:
+        parts.append("主观：" + history.subjective_answer.replace("\n", " "))
+    return "；".join(parts) if parts else "（无记录）"
 
 
 @library_app.command("sync")
@@ -1064,6 +1193,111 @@ def library_review(
             _echo_json(report)
         else:
             _render_library_review(report)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@library_app.command("recall")
+def library_recall(
+    course: str | None = typer.Option(
+        None, "--course", help="已同步课程的课堂 ID；默认当前选中课程"
+    ),
+    exercise: str | None = typer.Option(
+        None, "--exercise", help="只复习指定练习（exercise_key、节点 ID 或练习 ID）"
+    ),
+    problem_type: str | None = typer.Option(
+        None,
+        "--type",
+        help="题型筛选：judgement/single_choice/fill_blank/subjective/unknown/all",
+    ),
+    keyword: str | None = typer.Option(
+        None, "--keyword", help="只按题面/选项/题型筛选，不搜索官方答案与个人历史"
+    ),
+    include_not_due: bool = typer.Option(
+        False, "--include-not-due", help="同时显示尚未到期的已安排题目"
+    ),
+    limit: int = typer.Option(20, "--limit", min=1, max=200, help="最多返回题目数"),
+    review_id: str | None = typer.Option(
+        None, "--review-id", help="题目回忆 ID（队列输出的 review_id；配合 --answer/--reveal）"
+    ),
+    answers: list[str] | None = typer.Option(
+        None,
+        "--answer",
+        help="你的回忆作答；判断/单选一次，多空填空按空位顺序重复。只在 --review-id 下使用",
+    ),
+    reveal: bool = typer.Option(
+        False, "--reveal", help="显式揭示该题官方证据（需要 --review-id；不记录尝试）"
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """离线主动回忆：默认只显示题目；提交作答后评分，或显式揭示官方答案。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            service = ctx.library_service()
+            acting = reveal or answers is not None
+            if acting:
+                if not review_id:
+                    raise ConfigError("--answer 或 --reveal 需要同时提供 --review-id")
+                if reveal and answers is not None:
+                    raise ConfigError("--reveal 不能与 --answer 同时使用")
+                if reveal:
+                    outcome = service.recall_reveal(review_id, course)
+                else:
+                    if not answers:
+                        raise ConfigError("--answer 至少需要提供一个答案")
+                    outcome = service.recall_answer(review_id, answers, course)
+                if json_mode:
+                    _echo_json(outcome)
+                else:
+                    _render_library_recall_outcome(outcome)
+                return 0
+            if review_id is not None:
+                raise ConfigError("--review-id 需要配合 --answer 或 --reveal 使用")
+            report = service.recall_queue(
+                course,
+                exercise=exercise,
+                problem_type=problem_type,
+                keyword=keyword,
+                include_not_due=include_not_due,
+                limit=limit,
+            )
+        if json_mode:
+            _echo_json(report)
+        else:
+            _render_library_recall_queue(report)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@library_app.command("history")
+def library_history(
+    course: str | None = typer.Option(
+        None, "--course", help="已同步课程的课堂 ID；默认当前选中课程"
+    ),
+    exercise: str | None = typer.Option(
+        None, "--exercise", help="只看指定练习（exercise_key、节点 ID 或练习 ID）"
+    ),
+    wrong_only: bool = typer.Option(False, "--wrong-only", help="只看含错误/待重答的练习快照"),
+    limit: int = typer.Option(50, "--limit", min=1, max=100, help="最多返回快照条数"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """离线查看不可变练习观察快照与个人错题记录（不联网）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            report = ctx.library_service().history(
+                course,
+                exercise=exercise,
+                wrong_only=wrong_only,
+                limit=limit,
+            )
+        if json_mode:
+            _echo_json(report)
+        else:
+            _render_library_history(report)
         return 0
 
     _execute(json_mode, action)

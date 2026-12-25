@@ -252,9 +252,9 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 | `YT_HW_LLM_BASE_URL` | 无 | 例如 `https://your-endpoint/v1`；代码会请求 `<base>/chat/completions` |
 | `YT_HW_LLM_MODEL` | 无 | 模型名 |
 | `YT_HW_LLM_TIMEOUT` | `120` | 秒；LLM 请求超时或出错只生成失败提案，不会提交 |
-| `YT_HW_LIBRARY_MAX_FILE_BYTES` | `134217728`（128 MiB） | 资料库单个附件/图片上限；超限不下载并标失败 |
-| `YT_HW_LIBRARY_MAX_SYNC_BYTES` | `536870912`（512 MiB） | 一次 `library sync` 新下载写入的总字节预算；剩余资源延期到下次重试 |
-| `YT_HW_LIBRARY_MAX_RESOURCES` | `2000` | 一次 `library sync` 最多尝试新下载的资源个数（已就绪复用不计） |
+| `YT_HW_LIBRARY_MAX_FILE_BYTES` | `134217728`（128 MiB） | 资料库单个附件/图片上限（练习字体还限 16 MiB、练习图片限 20 MiB）；超限不下载并标失败 |
+| `YT_HW_LIBRARY_MAX_SYNC_BYTES` | `536870912`（512 MiB） | 一次 `library sync` 新下载写入的总字节预算（资料与练习字体/图片共用）；剩余资源延期到下次重试 |
+| `YT_HW_LIBRARY_MAX_RESOURCES` | `2000` | 一次 `library sync` 最多尝试新下载的资源个数（资料与练习资源共用；已就绪复用不计） |
 | `YT_HW_LIBRARY_TIMEOUT` | `30` | 秒；单个公开资料请求的连接/读取超时 |
 | `YT_HW_BASE_URL` | `https://www.yuketang.cn` | 只接受这个已验证地址；其他值报错 |
 | `YT_HW_DEBUG` | 未设置 | 设置后未预期异常才把 traceback 打到 stderr（JSON 模式仍会输出错误 JSON） |
@@ -265,9 +265,10 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 
 - `state.db`（加 WAL 文件）：课程配置、题目快照、提案、确认、提交尝试、结果、审计事件，
   以及只读资料库的课程/章节/节点/资料/资源/提取片段/同步记录、传统练习/题目当前视图与
-  不可变官方答案证据（schema v3，迁移保留原数据）；
+  不可变官方答案证据，练习字体/图片资源记录、只追加练习观察快照和主动回忆尝试
+  （schema v4，迁移保留原数据）；练习快照/回忆尝试与作业账本表完全分开；
 - `blobs/`：作业响应原文、动态字体、题目图片、提交响应，以及只读资料库的章节/叶子/课件
-  原始 JSON、传统练习原始响应、附件原件、整页图和图片；
+  原始 JSON、传统练习原始响应、练习字体与题干图片、附件原件、整页图和图片；
 - `chrome-profile/`：专用浏览器登录态（含 Cookie）。
 
 这些包含登录凭据、题目、答案与作答历史，**都是敏感数据，不要提交或分享**。

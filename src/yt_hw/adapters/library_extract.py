@@ -131,6 +131,7 @@ class OfflineLibraryExtractor:
         title: str,
         raw_sha: str,
         observed_at: datetime,
+        font_bytes: bytes | None = None,
     ) -> ExerciseExtraction:
         """Normalize an archived exercise response without network access."""
 
@@ -143,6 +144,7 @@ class OfflineLibraryExtractor:
             title=title,
             raw_sha=raw_sha,
             observed_at=observed_at,
+            font_bytes=font_bytes,
         )
 
     # ------------------------------------------------------------------ PPTX

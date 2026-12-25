@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-25
 
 ### Added
 
@@ -86,6 +86,47 @@ All notable changes to this project are documented here. The format follows
   `yt-hw-library` skill contract, README, architecture/development docs and
   ADR 0006. Legacy exams remain explicitly out of scope pending a separate ADR
   and authorization boundary.
+- v0.2 review loop: exercise `data.font` TTFs and stem/option images are planned
+  from memory-only source URLs, fetched through the shared cookie-free,
+  role-allowlisted, budgeted public-resource downloader, and archived as
+  content-addressed blobs (schema/tables keep only host, fingerprint, status and
+  blob metadata). Archived fonts decode `xuetangx-com-encrypted-font` spans in
+  stems and options; missing/undecodable fonts or unavailable images fail closed
+  to explicit placeholders and error codes. `LIBRARY_EXERCISE_VERSION` bumps to
+  `library-exercises-v2`; `library review` reports decoded text/image status and
+  `library export` copies ready exercise images into `practice/media/` with
+  relative links and no signed URLs.
+- Offline active recall: `library recall` returns only due, keyed questions with
+  no official key or personal history; `--review-id ... --answer ...` grades
+  locally against archived official alternatives (judgement aliases, option
+  text/keys, ordered blanks, observed case-sensitivity) and appends deterministic
+  spaced-repetition attempts (wrong: 10 min retry; correct streak: 1/3/7/14/30/
+  60/90 days). `--reveal` explicitly shows the official evidence without logging
+  an attempt. `library history` exposes immutable observation snapshots and
+  recall attempts; `--wrong-only` filters both. All state lives in dedicated
+  `library_recall_attempts` tables, never homework attempts/proposals or submit
+  paths.
+- SQLite schema v4 forward migration (v3 data preserved): adds decoded text/
+  image-reference columns to current exercise problems plus
+  `library_exercise_assets`, append-only `library_exercise_snapshots` and
+  append-only `library_recall_attempts` (triggers reject UPDATE/DELETE).
+  Snapshots are deterministic semantic observations: unchanged resyncs do not
+  duplicate, while personal-history/status changes append a new snapshot and
+  keep prior observations intact.
+- Synthetic v0.2 parser/rules/repository/migration/service/CLI tests cover font
+  decoding and fail-closed markers, image download isolation/retry, shared
+  budgets, URL-secret absence across DB/blobs/reports/exports, append-only
+  guards, recall grading/scheduling, hidden-answer queue output and immutable
+  wrong-question history. Updated README, library/CLI/architecture/development
+  docs, the bundled `yt-hw-library` skill contract, and ADR 0007.
+- Observed exercise-font URLs rotate an opaque filename token on each response
+  and can pair with a different glyph mapping/ciphertext. Exercise font identity
+  remains the complete URL fingerprint: changed URLs are fetched and decoded
+  with that response's font rather than reusing a cached font by host/role.
+  Read-only validation showed that reusing an old font can silently produce
+  valid-looking wrong text, so reuse is limited to identical source
+  fingerprints. `reused_assets` now counts both material and practice resources,
+  matching the combined `downloaded_assets`/`downloaded_bytes` accounting.
 
 ### Fixed
 

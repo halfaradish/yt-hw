@@ -4,13 +4,23 @@ import copy
 import hashlib
 import json
 import re
+import sqlite3
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from tests.fakes import COURSE_A, COURSE_B, FakeClock
-from tests.library_exercise_samples import exercise_problems, exercise_raw
+from tests.library_exercise_samples import (
+    FONT_URL,
+    IMAGE_URL_ONE,
+    IMAGE_URL_TWO,
+    READABLE_TEXT,
+    exercise_problems,
+    exercise_raw,
+    readable_exercise_raw,
+)
 from tests.library_samples import (
     build_ppt_bytes,
     build_pptx_bytes,
@@ -50,7 +60,12 @@ from yt_hw.domain.model.library import (
     LibraryNodeKind,
     LibraryProblemType,
 )
+from yt_hw.domain.rules import library as library_rules
 from yt_hw.domain.rules.library import public_host
+
+_V02_FONT_BYTES = (
+    Path(__file__).parents[1] / "fixtures" / "fonts" / "obfuscated_sample.ttf"
+).read_bytes()
 
 PPTX_DATA = build_pptx_bytes(
     [
@@ -672,13 +687,14 @@ def test_sync_extract_search_export_and_idempotent_reuse(
         ]
         assert len(manifest["nodes"]) == 5
         assert manifest["practice"] == {
-            "extractor_version": "library-exercises-v1",
+            "extractor_version": "library-exercises-v2",
             "json_path": "practice/review.json",
             "markdown_path": "practice/review.md",
             "exercises": 1,
             "problems": 5,
             "official_keys": 3,
             "revealed_keys": 1,
+            "images_copied": 0,
         }
         assert [mat["kind"] for mat in manifest["materials"]] == [
             "attachment",
@@ -1116,5 +1132,357 @@ def test_exercise_failures_are_isolated_archived_raw_and_recoverable(
         assert missing_sku.practice_failed == 1
         assert [issue.code for issue in missing_sku.issues] == ["missing_exercise_sku"]
         assert len(world.gateway.exercise_calls) == before_calls
+    finally:
+        world.store.close()
+
+
+def _make_v02_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> LibraryWorld:
+    world = _make_world(tmp_path, monkeypatch)
+    allowed = frozenset(
+        {
+            "attachments.example.invalid",
+            "covers.example.invalid",
+            "images.example.invalid",
+            "media.example.invalid",
+            "fe-static-yuketang.yuketang.cn",
+            "rain-oplat.xuetangx.com",
+        }
+    )
+    for module in (library_usecase, library_rules):
+        monkeypatch.setattr(module, "PUBLIC_HOSTS", dict.fromkeys(LibraryAssetKind, allowed))
+    world.gateway.exercise_raw = readable_exercise_raw()
+    world.downloader.payloads[FONT_URL] = (_V02_FONT_BYTES, "application/octet-stream")
+    world.downloader.payloads[IMAGE_URL_ONE] = (
+        b"\x89PNG\r\n\x1a\nSYNTHETIC_V02_IMAGE_ONE",
+        "image/png",
+    )
+    world.downloader.payloads[IMAGE_URL_TWO] = (
+        b"\x89PNG\r\n\x1a\nSYNTHETIC_V02_IMAGE_TWO",
+        "image/png",
+    )
+    return world
+
+
+def _assert_no_url_secrets(raw: str | bytes) -> None:
+    for secret in (
+        "SYNTHETIC_FONT_SECRET",
+        "SYNTHETIC_IMAGE_ONE_SECRET",
+        "SYNTHETIC_IMAGE_TWO_SECRET",
+    ):
+        if isinstance(raw, bytes):
+            assert secret.encode() not in raw
+        else:
+            assert secret not in raw
+
+
+def test_v02_sync_archives_decodes_exports_and_hides_source_urls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _make_v02_world(tmp_path, monkeypatch)
+    try:
+        service = world.service()
+        first = service.sync()
+        assert first.issues == ()
+        assert first.practice_problems == 5
+        assert (first.practice_text_readable, first.practice_text_unreadable) == (5, 0)
+        assert (first.practice_assets_ready, first.practice_assets_failed) == (3, 0)
+        assert first.practice_assets_deferred == 0
+        _assert_no_url_secrets(first.model_dump_json())
+
+        exercise = world.store.list_exercises(COURSE_A.classroom_id)[0]
+        problems = world.store.list_exercise_problems(exercise.exercise_key)
+        judgement, single, *_ = problems
+        assert all(problem.text_decoded for problem in problems)
+        assert judgement.prompt == f"合成判断 [图片]\n{READABLE_TEXT}"
+        assert single.options[0].text == READABLE_TEXT
+        assert [image.ordinal for image in judgement.images] == [1]
+        assets = world.store.list_exercise_assets(exercise.exercise_key)
+        assert [asset.kind for asset in assets] == [
+            LibraryAssetKind.EXERCISE_FONT,
+            LibraryAssetKind.EXERCISE_IMAGE,
+            LibraryAssetKind.EXERCISE_IMAGE,
+        ]
+        assert all(asset.status is LibraryAssetStatus.READY for asset in assets)
+        assert all(asset.blob_sha is not None for asset in assets)
+        assert assets[0].source_host == "fe-static-yuketang.yuketang.cn"
+        assert assets[1].source_host == "rain-oplat.xuetangx.com"
+        assert assets[0].blob_sha == hashlib.sha256(_V02_FONT_BYTES).hexdigest()
+        _assert_no_url_secrets(repr(assets))
+        _assert_no_url_secrets(problems[0].model_dump_json())
+        for persisted in tmp_path.glob("state.db*"):
+            _assert_no_url_secrets(persisted.read_bytes())
+        assert len(world.store.list_exercise_snapshots(COURSE_A.classroom_id)) == 1
+        calls_after_first = len(world.downloader.calls)
+
+        # An unchanged source/semantics reuses ready resources with no new
+        # download and no duplicate snapshot.
+        second = service.sync()
+        assert second.issues == ()
+        assert (second.practice_assets_ready, second.practice_assets_failed) == (3, 0)
+        assert second.downloaded_assets == 0
+        assert second.reused_assets == second.assets_ready + second.practice_assets_ready
+        assert len(world.downloader.calls) == calls_after_first
+        assert len(world.store.list_exercise_snapshots(COURSE_A.classroom_id)) == 1
+
+        # A rotating font URL can select another cipher/font variant, so it is
+        # a new source identity and must be fetched rather than reused.
+        rotated_font_url = FONT_URL.replace(
+            "exam_font_0123456789abcdef.ttf",
+            "exam_font_abcdef0123456789.ttf",
+        )
+        world.downloader.payloads[rotated_font_url] = (
+            _V02_FONT_BYTES,
+            "application/octet-stream",
+        )
+        world.gateway.exercise_raw = readable_exercise_raw().replace(
+            b"exam_font_0123456789abcdef.ttf",
+            b"exam_font_abcdef0123456789.ttf",
+        )
+        third = service.sync()
+        assert third.issues == ()
+        assert third.downloaded_assets == 1
+        assert third.reused_assets == third.assets_ready + third.practice_assets_ready - 1
+        assert len(world.downloader.calls) == calls_after_first + 1
+        assert world.downloader.calls[-1][0] == rotated_font_url
+        assert len(world.store.list_exercise_snapshots(COURSE_A.classroom_id)) == 1
+
+        review = service.review()
+        assert (review.decoded_text_problems, review.undecoded_text_problems) == (5, 0)
+        assert (review.images_ready, review.images_unavailable) == (2, 0)
+        review_judgement = next(item for item in review.items if item.problem_id == "97000101")
+        assert review_judgement.prompt == judgement.prompt
+        assert review_judgement.images[0].blob_sha == assets[1].blob_sha
+        assert service.review(keyword=READABLE_TEXT).matched_problems == 2
+        _assert_no_url_secrets(review.model_dump_json())
+
+        destination = tmp_path / "v02-export"
+        exported = service.export(destination)
+        assert exported.practice_images_copied == 2
+        assert exported.bytes_copied > len(_V02_FONT_BYTES)
+        manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+        assert manifest["practice"]["images_copied"] == 2
+        practice_json = json.loads(
+            (destination / "practice" / "review.json").read_text(encoding="utf-8")
+        )
+        exported_problems = practice_json["exercises"][0]["problems"]
+        assert exported_problems[0]["prompt"] == f"合成判断 [图片]\n{READABLE_TEXT}"
+        assert exported_problems[0]["text_decoded"] is True
+        exported_images = exported_problems[0]["images"]
+        assert len(exported_images) == 1
+        image_path = destination / exported_images[0]["export_path"]
+        assert image_path.is_file() and image_path.read_bytes().startswith(b"\x89PNG")
+        assert (
+            exported_problems[1]["images"][0]["export_path"] != (exported_images[0]["export_path"])
+        )
+        review_md = (destination / "practice" / "review.md").read_text(encoding="utf-8")
+        assert READABLE_TEXT in review_md
+        for target in re.findall(r"\]\((media/[^)]+)\)", review_md):
+            assert (destination / "practice" / target).resolve().is_file()
+        _assert_no_url_secrets(review_md)
+        _assert_no_url_secrets(json.dumps(practice_json, ensure_ascii=False))
+        assert "rain-oplat.xuetangx.com" not in review_md
+        assert "fe-static-yuketang.yuketang.cn" not in review_md
+        for path in destination.rglob("*"):
+            if path.is_file():
+                _assert_no_url_secrets(path.read_bytes())
+    finally:
+        world.store.close()
+
+
+def test_v02_recall_grades_schedules_reveals_and_is_separate_from_homework(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _make_v02_world(tmp_path, monkeypatch)
+    try:
+        service = world.service()
+        service.sync()
+        exercise = world.store.list_exercises(COURSE_A.classroom_id)[0]
+        judgement = service.recall_queue()
+        assert (judgement.total_keyed, judgement.total_due, judgement.returned) == (3, 3, 3)
+        dumped_queue = judgement.model_dump_json()
+        assert '"official_key"' not in dumped_queue
+        assert "official_evidence_id" not in dumped_queue
+        assert "attempt_history" not in dumped_queue
+        assert "SYNTHETIC_OFFICIAL_ONE" not in dumped_queue
+        assert "ACCEPTED_ALT_ONE" not in dumped_queue
+        queue_payload = json.loads(dumped_queue)
+        judgement_card = next(
+            item for item in queue_payload["items"] if item["problem_id"] == "97000101"
+        )
+        assert judgement_card["prompt"] == f"合成判断 [图片]\n{READABLE_TEXT}"
+
+        review_id = f"{exercise.exercise_key}#97000101"
+        first = service.recall_answer(review_id, ["错误"])
+        assert first.action == "graded" and first.is_correct is False
+        assert first.official_key is not None and first.official_key.values == ("true",)
+        assert first.review_attempts == 1 and first.review_streak == 0
+        assert first.graded_at is not None
+        assert first.next_due_at == first.graded_at + timedelta(minutes=10)
+        assert (
+            len(world.store.list_recall_attempts(COURSE_A.classroom_id, review_id=review_id)) == 1
+        )
+
+        not_due = service.recall_queue()
+        assert (not_due.total_keyed, not_due.total_due, not_due.returned) == (3, 2, 2)
+        assert review_id not in {item.review_id for item in not_due.items}
+        all_items = service.recall_queue(include_not_due=True)
+        reviewed = next(item for item in all_items.items if item.review_id == review_id)
+        assert reviewed.is_due is False and reviewed.review_attempts == 1
+        assert reviewed.last_is_correct is False
+
+        # Advance beyond the ten-minute retry interval, then answer correctly.
+        assert first.next_due_at is not None and first.graded_at is not None
+        world.clock._now = first.next_due_at
+        due_again = service.recall_queue()
+        assert review_id in {item.review_id for item in due_again.items}
+        second = service.recall_answer(review_id, ["正确"])
+        assert second.is_correct is True
+        assert second.review_attempts == 2 and second.review_streak == 1
+        assert second.graded_at is not None
+        assert second.next_due_at == second.graded_at + timedelta(days=1)
+        assert second.official_key is not None and second.official_key.values == ("true",)
+
+        fill_id = f"{exercise.exercise_key}#97000103"
+        with pytest.raises(ConfigError, match="需要 2 个 --answer"):
+            service.recall_answer(fill_id, ["ACCEPTED_ALT_ONE"])
+        assert len(world.store.list_recall_attempts(COURSE_A.classroom_id, review_id=fill_id)) == 0
+        fill = service.recall_answer(fill_id, ["accepted_alt_one", "synthetic_official_two"])
+        # Blank 1 was observed as CaseSensitive=True; lowercase must not pass.
+        assert fill.is_correct is False
+        fill_retry = service.recall_answer(fill_id, ["ACCEPTED_ALT_ONE", "synthetic_official_two"])
+        assert fill_retry.is_correct is True
+
+        single_id = f"{exercise.exercise_key}#97000102"
+        assert service.recall_answer(single_id, ["乙"]).is_correct is True
+
+        missing_id = f"{exercise.exercise_key}#97000104"
+        before_attempts = len(world.store.list_recall_attempts(COURSE_A.classroom_id))
+        revealed = service.recall_reveal(missing_id)
+        assert revealed.action == "revealed" and revealed.official_key is None
+        assert revealed.answer_status is LibraryAnswerKeyStatus.MISSING_WRONG_REMAINING
+        assert len(world.store.list_recall_attempts(COURSE_A.classroom_id)) == before_attempts
+        with pytest.raises(ConfigError, match="没有可评分的官方答案键"):
+            service.recall_answer(missing_id, ["anything"])
+
+        history = service.history(wrong_only=False)
+        assert history.total_snapshots == 1
+        assert history.total_recall_attempts == 5
+        assert len(history.recall_attempts) == 5
+        assert sum(not attempt.is_correct for attempt in history.recall_attempts) == 2
+        snapshot = history.snapshots[0]
+        assert snapshot.problem_count == 5 and snapshot.right_count == 2
+        assert snapshot.wrong_count == 3 and snapshot.unresolved_count == 0
+        assert snapshot.problems[0].prompt == f"合成判断 [图片]\n{READABLE_TEXT}"
+        assert snapshot.problems[0].official_key is not None
+        wrong_history = service.history(wrong_only=True)
+        assert wrong_history.total_snapshots == 1
+        assert wrong_history.total_recall_attempts == 2
+        assert all(not attempt.is_correct for attempt in wrong_history.recall_attempts)
+        assert service.history(exercise=exercise.node_id).total_recall_attempts == 5
+        with pytest.raises(ConfigError, match="本地没有练习"):
+            service.history(exercise="no-such-exercise")
+
+        # Recall changes only dedicated review tables/attempt rows; platform
+        # sync never wrote homework attempts, proposals, or submission records.
+        with sqlite3.connect(tmp_path / "state.db") as conn:
+            for table in ("attempts", "proposals", "confirmations", "outcomes"):
+                assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM library_recall_attempts").fetchone()[0] == 5
+        calls_after_recall = len(world.gateway.exercise_calls)
+        service.recall_queue()
+        service.history()
+        assert len(world.gateway.exercise_calls) == calls_after_recall
+    finally:
+        world.store.close()
+
+
+def test_v02_font_decode_budget_failure_keeps_safe_preview(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _make_v02_world(tmp_path, monkeypatch)
+    try:
+        world.downloader.payloads[FONT_URL] = (b"not-a-font", "application/octet-stream")
+        report = world.service().sync()
+        assert (report.practice_text_readable, report.practice_text_unreadable) == (3, 2)
+        assert (report.practice_assets_ready, report.practice_assets_failed) == (3, 0)
+        assert {
+            issue.code for issue in report.issues if issue.code == "exercise_font_decode_failed"
+        } == {"exercise_font_decode_failed"}
+        exercise = world.store.list_exercises(COURSE_A.classroom_id)[0]
+        problems = world.store.list_exercise_problems(exercise.exercise_key)
+        assert problems[0].prompt == "合成判断 [图片]\n[动态字体]"
+        assert problems[0].text_decoded is False
+        assert problems[1].options[0].text == "[动态字体]"
+        assert problems[2].text_decoded is True
+        _assert_no_url_secrets(problems[0].model_dump_json())
+    finally:
+        world.store.close()
+
+
+def test_v02_snapshot_appends_on_history_change_and_retains_old_observation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _make_world(tmp_path, monkeypatch)
+    try:
+        service = world.service()
+        service.sync()
+        first = world.store.list_exercise_snapshots(COURSE_A.classroom_id)
+        assert len(first) == 1
+        original = first[0]
+        assert original.problems[0].attempt_history.selected_answers == ("true",)
+
+        changed = copy.deepcopy(exercise_problems())
+        changed[0]["user"]["my_answer"] = ["false"]  # type: ignore[index]
+        changed[0]["user"]["my_count"] = 2  # type: ignore[index]
+        world.gateway.exercise_raw = exercise_raw(changed)
+        service.sync()
+        history = world.store.list_exercise_snapshots(COURSE_A.classroom_id)
+        assert len(history) == 2
+        newest, oldest = history
+        assert newest.snapshot_id != oldest.snapshot_id
+        assert newest.raw_sha != oldest.raw_sha
+        assert newest.problems[0].attempt_history.selected_answers == ("false",)
+        assert oldest.snapshot_id == original.snapshot_id
+        assert oldest.problems[0].attempt_history.selected_answers == ("true",)
+        assert oldest.raw_sha == original.raw_sha
+
+        service.sync()
+        assert len(world.store.list_exercise_snapshots(COURSE_A.classroom_id)) == 2
+        report = service.history(wrong_only=True)
+        assert report.total_snapshots == 2
+        assert report.snapshots[0].snapshot_id == newest.snapshot_id
+    finally:
+        world.store.close()
+
+
+def test_v02_failed_exercise_image_is_isolated_and_retried_without_refetching_font(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _make_v02_world(tmp_path, monkeypatch)
+    try:
+        world.downloader.failures[IMAGE_URL_TWO] = "http_503"
+        service = world.service()
+        partial = service.sync()
+        assert (partial.practice_assets_ready, partial.practice_assets_failed) == (2, 1)
+        assert (partial.practice_text_readable, partial.practice_text_unreadable) == (5, 0)
+        assert [issue.code for issue in partial.issues] == ["http_503"]
+        review = service.review()
+        assert (review.images_ready, review.images_unavailable) == (1, 1)
+        single = next(item for item in review.items if item.problem_id == "97000102")
+        assert single.images[0].status is LibraryAssetStatus.FAILED
+        assert single.images[0].error_code == "http_503"
+
+        world.downloader.failures.clear()
+        calls_before = len(world.downloader.calls)
+        retried = service.sync()
+        assert retried.issues == ()
+        assert (retried.practice_assets_ready, retried.practice_assets_failed) == (3, 0)
+        assert len(world.downloader.calls) == calls_before + 1
+        assert world.downloader.calls[-1][0] == IMAGE_URL_TWO
     finally:
         world.store.close()
