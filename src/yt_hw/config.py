@@ -51,6 +51,10 @@ class AppConfig:
     llm_base_url: str | None = None
     llm_model: str | None = None
     llm_timeout_s: float = 120.0
+    library_max_file_bytes: int = 128 * 1024 * 1024
+    library_max_sync_bytes: int = 512 * 1024 * 1024
+    library_max_resources: int = 2000
+    library_timeout_s: float = 30.0
 
     @property
     def policy(self) -> PolicySettings:
@@ -173,6 +177,38 @@ def load_config(
     timeout_s = 120.0
     if raw_timeout := _env(env, "YT_HW_LLM_TIMEOUT"):
         timeout_s = _parse_float(raw_timeout, "YT_HW_LLM_TIMEOUT", low=1.0, high=3600.0)
+    library_max_file = 128 * 1024 * 1024
+    if raw_file := _env(env, "YT_HW_LIBRARY_MAX_FILE_BYTES"):
+        library_max_file = _parse_int(
+            raw_file,
+            "YT_HW_LIBRARY_MAX_FILE_BYTES",
+            low=1024,
+            high=2 * 1024 * 1024 * 1024,
+        )
+    library_max_sync = 512 * 1024 * 1024
+    if raw_sync := _env(env, "YT_HW_LIBRARY_MAX_SYNC_BYTES"):
+        library_max_sync = _parse_int(
+            raw_sync,
+            "YT_HW_LIBRARY_MAX_SYNC_BYTES",
+            low=1024,
+            high=10 * 1024 * 1024 * 1024,
+        )
+    library_max_resources = 2000
+    if raw_resources := _env(env, "YT_HW_LIBRARY_MAX_RESOURCES"):
+        library_max_resources = _parse_int(
+            raw_resources,
+            "YT_HW_LIBRARY_MAX_RESOURCES",
+            low=1,
+            high=100_000,
+        )
+    library_timeout = 30.0
+    if raw_library_timeout := _env(env, "YT_HW_LIBRARY_TIMEOUT"):
+        library_timeout = _parse_float(
+            raw_library_timeout,
+            "YT_HW_LIBRARY_TIMEOUT",
+            low=1.0,
+            high=300.0,
+        )
 
     api_key_raw = _env(env, "YT_HW_LLM_API_KEY")
     api_key = SecretStr(api_key_raw) if api_key_raw else None
@@ -187,4 +223,8 @@ def load_config(
         llm_base_url=_env(env, "YT_HW_LLM_BASE_URL"),
         llm_model=_env(env, "YT_HW_LLM_MODEL"),
         llm_timeout_s=timeout_s,
+        library_max_file_bytes=library_max_file,
+        library_max_sync_bytes=library_max_sync,
+        library_max_resources=library_max_resources,
+        library_timeout_s=library_timeout,
     )

@@ -85,3 +85,15 @@ class SubmissionUncertain(YtHwError):
 
 class FontDecodeError(YtHwError):
     """The dynamic font could not be decoded reliably."""
+
+
+class LibraryError(YtHwError):
+    """Read-only course-library work could not be completed locally."""
+
+
+class LibraryResourceError(LibraryError):
+    """A public course resource could not be fetched safely."""
+
+    def __init__(self, code: str, message: str | None = None) -> None:
+        self.code = code
+        super().__init__(message or f"课程资源获取失败（{code}）")

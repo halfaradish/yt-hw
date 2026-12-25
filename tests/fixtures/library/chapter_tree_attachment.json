@@ -1,0 +1,149 @@
+{
+  "success": true,
+  "data": {
+    "course_id": 91000001,
+    "course_name": "合成课程·附件型",
+    "course_chapter": [
+      {
+        "id": 92000001,
+        "name": "第一章 合成基础",
+        "order": 1,
+        "section_leaf_list": [
+          {
+            "id": 93000001,
+            "name": "合成课件一",
+            "order": 1,
+            "leaf_type": 3,
+            "leafinfo_id": 93000001,
+            "chapter_id": 92000001,
+            "section_id": 93000001,
+            "node_id": "synthetic-node-01",
+            "is_locked": false,
+            "is_show": true,
+            "is_assessed": false,
+            "is_score": false,
+            "is_open_type": false,
+            "start_time": 1771000000000,
+            "end_time": null,
+            "score_deadline": null
+          },
+          {
+            "id": 93000002,
+            "name": "合成练习一",
+            "order": 2,
+            "leaf_type": 6,
+            "leafinfo_id": 93000002,
+            "chapter_id": 92000001,
+            "section_id": 93000002,
+            "node_id": "synthetic-node-02",
+            "is_locked": false,
+            "is_show": true,
+            "is_assessed": true,
+            "is_score": true,
+            "is_open_type": true,
+            "is_group": false,
+            "score_type": 1,
+            "start_time": 1771000000000,
+            "end_time": 1772000000000,
+            "score_deadline": 1772000000000
+          },
+          {
+            "id": 93000003,
+            "name": "合成课堂一",
+            "order": 3,
+            "leaf_type": 8,
+            "leafinfo_id": 93000003,
+            "chapter_id": 92000001,
+            "section_id": 93000003,
+            "node_id": "synthetic-node-03",
+            "is_locked": true,
+            "is_show": true,
+            "is_assessed": true,
+            "is_score": false,
+            "is_open_type": true,
+            "start_time": 1771000000000,
+            "end_time": 1772000000000,
+            "score_deadline": null
+          },
+          {
+            "id": 93000004,
+            "name": "合成专题分组",
+            "order": 4,
+            "chapter_id": 92000001,
+            "leaf_list": [
+              {
+                "id": 93000005,
+                "name": "合成课件二",
+                "order": 1,
+                "leaf_type": 3,
+                "leafinfo_id": 93000005,
+                "chapter_id": 92000001,
+                "section_id": 93000005,
+                "node_id": "synthetic-node-05",
+                "is_locked": false,
+                "is_show": true,
+                "is_assessed": false,
+                "is_score": false,
+                "is_open_type": false,
+                "start_time": null,
+                "end_time": null,
+                "score_deadline": null
+              },
+              {
+                "id": 93000006,
+                "name": "合成嵌套分组",
+                "order": 2,
+                "chapter_id": 92000001,
+                "leaf_list": [
+                  {
+                    "id": 93000007,
+                    "name": "未来类型活动（合成）",
+                    "order": 1,
+                    "leaf_type": 99,
+                    "leafinfo_id": 93000007,
+                    "chapter_id": 92000001,
+                    "section_id": 93000007,
+                    "node_id": "synthetic-node-07",
+                    "is_locked": false,
+                    "is_show": true,
+                    "is_assessed": false,
+                    "is_score": false,
+                    "is_open_type": false,
+                    "start_time": null,
+                    "end_time": null,
+                    "score_deadline": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 92000002,
+        "name": "第二章 合成进阶",
+        "order": 2,
+        "section_leaf_list": [
+          {
+            "id": 93000008,
+            "name": "合成课件三",
+            "order": 1,
+            "leaf_type": 3,
+            "leafinfo_id": 93000008,
+            "chapter_id": 92000002,
+            "section_id": 93000008,
+            "node_id": "synthetic-node-08",
+            "is_locked": false,
+            "is_show": true,
+            "is_assessed": false,
+            "is_score": false,
+            "is_open_type": false,
+            "start_time": null,
+            "end_time": null,
+            "score_deadline": null
+          }
+        ]
+      }
+    ]
+  }
+}

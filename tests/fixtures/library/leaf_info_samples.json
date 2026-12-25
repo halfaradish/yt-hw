@@ -1,0 +1,127 @@
+{
+  "attachments": {
+    "success": true,
+    "msg": "",
+    "data": {
+      "id": 93000001,
+      "name": "合成课件一",
+      "leaf_type": 3,
+      "is_locked": false,
+      "finish": true,
+      "third_platform_code": "synthetic",
+      "content_info": {
+        "status": "post",
+        "is_discuss": true,
+        "is_attachment_download": true,
+        "context": "",
+        "remark": {},
+        "cover": null,
+        "download": [
+          {
+            "status": 1,
+            "file_type": "ppt",
+            "file_name": "合成课件一.ppt",
+            "file_url": "https://attachments.example.invalid/synthetic/deck-a.ppt",
+            "file_size": 4096,
+            "progress": 100
+          },
+          {
+            "status": 1,
+            "file_type": "pptx",
+            "file_name": "合成课件一-补充.pptx",
+            "file_url": "https://attachments.example.invalid/synthetic/deck-b.pptx",
+            "file_size": 8192,
+            "progress": 100
+          }
+        ],
+        "media": {
+          "duration": 120,
+          "cover": "",
+          "type": "",
+          "ccid": "",
+          "live_palyback_url": ""
+        }
+      }
+    }
+  },
+  "exercise": {
+    "success": true,
+    "msg": "",
+    "data": {
+      "id": 93000002,
+      "name": "合成练习一",
+      "leaf_type": 6,
+      "sku_id": 200002,
+      "is_locked": false,
+      "content_info": {
+        "status": "post",
+        "leaf_type_id": 95000001,
+        "is_discuss": true,
+        "is_attachment_download": true,
+        "download": [],
+        "media": {},
+        "remark": {}
+      }
+    }
+  },
+  "cards": {
+    "success": true,
+    "msg": "",
+    "data": {
+      "id": 93100001,
+      "name": "合成在线课件",
+      "leaf_type": 7,
+      "is_locked": false,
+      "third_platform_code": "synthetic",
+      "content_info": {
+        "status": "post",
+        "leaf_type_id": 96000001,
+        "is_discuss": true,
+        "is_attachment_download": true,
+        "context": "",
+        "download": [],
+        "media": {},
+        "remark": {}
+      }
+    }
+  },
+  "exam": {
+    "success": true,
+    "msg": "",
+    "data": {
+      "id": 93100002,
+      "name": "合成旧式考试",
+      "leaf_type": 5,
+      "is_locked": false,
+      "third_platform_code": "synthetic",
+      "content_info": {
+        "status": "post",
+        "leaf_type_id": 97000001,
+        "is_discuss": true,
+        "is_attachment_download": true,
+        "download": [],
+        "media": {},
+        "remark": {}
+      }
+    }
+  },
+  "classroom": {
+    "success": true,
+    "msg": "",
+    "data": {
+      "id": 93100003,
+      "name": "合成课堂签到",
+      "leaf_type": 8,
+      "is_locked": false,
+      "content_info": {
+        "status": "post",
+        "leaf_type_id": 98000001,
+        "is_discuss": true,
+        "is_attachment_download": true,
+        "download": [],
+        "media": {},
+        "remark": {}
+      }
+    }
+  }
+}

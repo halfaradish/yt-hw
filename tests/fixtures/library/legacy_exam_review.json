@@ -1,0 +1,123 @@
+{
+  "synthetic": true,
+  "note": "合成字段摘录；Answer/result 与个人作答是不同来源。不含真实试题、答案、考生信息或访问凭据。",
+  "main_cover": {
+    "msg": "",
+    "status": 0,
+    "success": true,
+    "data": {
+      "title": "合成旧式考试",
+      "classroom_id": 91000002,
+      "exam_id": 97000001,
+      "problem_count": 2,
+      "total_score": 100.0,
+      "encrypt": "True",
+      "show_answer": true,
+      "show_score": true,
+      "result": {
+        "status": 4,
+        "score": 50.0,
+        "subjective_grade": 50.0,
+        "objective_grade": 0.0,
+        "incorrect_count": 1
+      }
+    }
+  },
+  "external_cover": {
+    "errcode": 0,
+    "errmsg": "",
+    "data": {
+      "title": "合成旧式考试",
+      "course_name": "合成课程·在线课件型",
+      "total_score": 100.0,
+      "problem_count": 2,
+      "show_answer": true,
+      "show_score": true,
+      "online_proctor": 0,
+      "encrypt": "True"
+    }
+  },
+  "problem_results": {
+    "errcode": 0,
+    "errmsg": "",
+    "data": {
+      "grade": 50.0,
+      "duration": 194,
+      "auto_submit": false,
+      "mistakes_only": false,
+      "problem_results": [
+        {
+          "problem_id": 98100001,
+          "problem_type": 1,
+          "correct": false,
+          "finished": true,
+          "result": [
+            "A"
+          ],
+          "answer": [
+            "A"
+          ],
+          "grade": 0.0
+        },
+        {
+          "problem_id": 98100002,
+          "problem_type": 5,
+          "correct": false,
+          "finished": true,
+          "result": [
+            "合成个人作答文本"
+          ],
+          "answer": [
+            "合成个人作答文本"
+          ],
+          "grade": 0.0
+        }
+      ]
+    }
+  },
+  "show_paper": {
+    "errcode": 0,
+    "errmsg": "",
+    "data": {
+      "title": "合成旧式考试",
+      "font": "",
+      "problems": [
+        {
+          "ProblemID": 98100001,
+          "problem_id": 98100001,
+          "ProblemType": 1,
+          "Type": "SingleChoice",
+          "TypeText": "单选题",
+          "Body": "合成单选题干",
+          "Options": [
+            {
+              "key": "A",
+              "value": "合成选项甲"
+            },
+            {
+              "key": "B",
+              "value": "合成选项乙"
+            }
+          ],
+          "Score": 2,
+          "score": 2,
+          "Answer": [
+            "B"
+          ]
+        },
+        {
+          "ProblemID": 98100002,
+          "problem_id": 98100002,
+          "ProblemType": 5,
+          "Type": "ShortAnswer",
+          "TypeText": "主观题",
+          "Body": "合成主观题干",
+          "Options": [],
+          "Score": 3,
+          "score": 3,
+          "Answer": ""
+        }
+      ]
+    }
+  }
+}

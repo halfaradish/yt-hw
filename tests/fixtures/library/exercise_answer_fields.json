@@ -1,0 +1,136 @@
+{
+  "synthetic": true,
+  "note": "仅保留与答案证据分类有关的字段；不是完整 API 响应，不含真实题目或答案。",
+  "cases": [
+    {
+      "case": "judgement_correct",
+      "content": {
+        "Type": "Judgement"
+      },
+      "user": {
+        "count": 3,
+        "my_count": 1,
+        "is_right": true,
+        "is_show_answer": true,
+        "answer": [
+          "true"
+        ],
+        "my_answer": [
+          "true"
+        ]
+      }
+    },
+    {
+      "case": "singlechoice_correct",
+      "content": {
+        "Type": "SingleChoice"
+      },
+      "user": {
+        "count": 3,
+        "my_count": 1,
+        "is_right": true,
+        "is_show_answer": true,
+        "answer": [
+          "B"
+        ],
+        "my_answer": [
+          "B"
+        ]
+      }
+    },
+    {
+      "case": "fillblank_correct",
+      "content": {
+        "Type": "FillBlank"
+      },
+      "user": {
+        "count": 2,
+        "my_count": 1,
+        "is_right": true,
+        "is_show_answer": true,
+        "answers": {
+          "1": [
+            "SELECT"
+          ],
+          "2": [
+            "FROM"
+          ]
+        },
+        "my_answers": {
+          "1": {
+            "answer": "SELECT",
+            "is_right": true
+          },
+          "2": {
+            "answer": "FROM",
+            "is_right": true
+          }
+        }
+      }
+    },
+    {
+      "case": "fillblank_wrong_exhausted_revealed",
+      "content": {
+        "Type": "FillBlank"
+      },
+      "user": {
+        "count": 2,
+        "my_count": 2,
+        "is_right": false,
+        "is_show_answer": true,
+        "answers": {
+          "1": [
+            "SYNTHETIC_OFFICIAL",
+            "ACCEPTED_ALTERNATIVE"
+          ]
+        },
+        "my_answers": {
+          "1": {
+            "answer": "SYNTHETIC_WRONG_ATTEMPT",
+            "is_right": false
+          }
+        }
+      }
+    },
+    {
+      "case": "fillblank_wrong_remaining_no_reveal",
+      "content": {
+        "Type": "FillBlank"
+      },
+      "user": {
+        "count": 2,
+        "my_count": 1,
+        "is_right": false,
+        "is_show_answer": false,
+        "my_answers": {
+          "1": {
+            "answer": "SYNTHETIC_WRONG_ATTEMPT",
+            "is_right": false
+          }
+        }
+      }
+    },
+    {
+      "case": "shortanswer_wrong_has_no_key",
+      "content": {
+        "Type": "ShortAnswer"
+      },
+      "user": {
+        "count": 1,
+        "my_count": 1,
+        "is_right": false,
+        "is_show_answer": true
+      }
+    },
+    {
+      "case": "unattempted",
+      "content": {
+        "Type": "FillBlank"
+      },
+      "user": {
+        "count": 3,
+        "my_count": 0
+      }
+    }
+  ]
+}

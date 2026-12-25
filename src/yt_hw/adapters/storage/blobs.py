@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import tempfile
+from collections.abc import Iterable
 from contextlib import suppress
 from pathlib import Path
 
@@ -69,6 +70,50 @@ class FileBlobStore:
                     tmp_path.unlink(missing_ok=True)
             raise StorageError(f"cannot write blob {digest}: {exc}") from exc
         return digest
+
+    def put_stream(self, chunks: Iterable[bytes]) -> str:
+        """Stream chunks to a temporary file, hash them, then atomically publish.
+
+        The iterable may raise while reading a network response; its failure is
+        propagated after the temporary file is removed. No complete payload is
+        retained in memory.
+        """
+
+        self._root.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256()
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=self._root,
+                prefix=".incoming.",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                tmp_path = Path(handle.name)
+                for chunk in chunks:
+                    if not chunk:
+                        continue
+                    digest.update(chunk)
+                    handle.write(chunk)
+                handle.flush()
+                os.fsync(handle.fileno())
+            sha256 = digest.hexdigest()
+            target = self._resolve(sha256)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_file():
+                tmp_path.unlink(missing_ok=True)
+                return sha256
+            os.replace(tmp_path, target)
+            tmp_path = None
+            self._fsync_directory(target.parent)
+            return sha256
+        except OSError as exc:
+            raise StorageError(f"cannot stream blob into {self._root}: {exc}") from exc
+        finally:
+            if tmp_path is not None:
+                with suppress(OSError):
+                    tmp_path.unlink(missing_ok=True)
 
     def get(self, sha256: str) -> bytes:
         """Read bytes by digest or raise ``KeyError`` when absent."""

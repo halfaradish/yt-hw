@@ -302,7 +302,7 @@ def test_schema_version_tables_wal_and_foreign_key(tmp_path: Path) -> None:
         store.set_setting("schema_probe", {"ok": True})
         assert db_path.exists()
 
-    assert _fetch_scalar(db_path, "PRAGMA user_version") == 1
+    assert _fetch_scalar(db_path, "PRAGMA user_version") == 3
     assert _fetch_scalar(db_path, "PRAGMA journal_mode") == "wal"
     assert {
         "settings",
@@ -314,6 +314,16 @@ def test_schema_version_tables_wal_and_foreign_key(tmp_path: Path) -> None:
         "attempts",
         "outcomes",
         "events",
+        "library_courses",
+        "library_chapters",
+        "library_nodes",
+        "library_materials",
+        "library_assets",
+        "library_documents",
+        "library_syncs",
+        "library_exercises",
+        "library_exercise_problems",
+        "library_answer_evidence",
     } <= _table_names(db_path)
 
     conn = sqlite3.connect(db_path)
@@ -330,7 +340,7 @@ def test_newer_schema_version_is_rejected_without_modification(tmp_path: Path) -
     try:
         conn.execute("CREATE TABLE future_data (id INTEGER PRIMARY KEY, note TEXT NOT NULL)")
         conn.execute("INSERT INTO future_data (id, note) VALUES (1, 'keep me')")
-        conn.execute("PRAGMA user_version = 2")
+        conn.execute("PRAGMA user_version = 4")
         conn.commit()
     finally:
         conn.close()
@@ -338,7 +348,7 @@ def test_newer_schema_version_is_rejected_without_modification(tmp_path: Path) -
     with pytest.raises(StorageError, match="newer than supported"):
         SqliteStateStore(db_path)
 
-    assert _fetch_scalar(db_path, "PRAGMA user_version") == 2
+    assert _fetch_scalar(db_path, "PRAGMA user_version") == 4
     assert _fetch_scalar(db_path, "SELECT note FROM future_data WHERE id = 1") == "keep me"
 
 

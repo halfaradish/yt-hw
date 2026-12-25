@@ -16,7 +16,7 @@ from yt_hw.domain.errors import StorageError
 
 Migration = Callable[[sqlite3.Connection], None]
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 _SCHEMA_V1: tuple[str, ...] = (
     """
@@ -199,9 +199,249 @@ def _migrate_to_v1(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+_SCHEMA_V2: tuple[str, ...] = (
+    """
+    CREATE TABLE library_courses (
+        classroom_id TEXT PRIMARY KEY,
+        course_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE library_chapters (
+        classroom_id TEXT NOT NULL,
+        chapter_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK (position >= 1),
+        is_current INTEGER NOT NULL DEFAULT 1 CHECK (is_current IN (0, 1)),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (classroom_id, chapter_id)
+    )
+    """,
+    """
+    CREATE INDEX idx_library_chapters_current
+        ON library_chapters (classroom_id, is_current, position)
+    """,
+    """
+    CREATE TABLE library_nodes (
+        classroom_id TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        parent_id TEXT,
+        chapter_id TEXT NOT NULL,
+        chapter_title TEXT NOT NULL,
+        chapter_position INTEGER NOT NULL CHECK (chapter_position >= 1),
+        position INTEGER NOT NULL CHECK (position >= 1),
+        position_path TEXT NOT NULL,
+        depth INTEGER NOT NULL CHECK (depth >= 1),
+        title TEXT NOT NULL,
+        leaf_type INTEGER,
+        leafinfo_id TEXT,
+        kind TEXT NOT NULL,
+        node_json TEXT NOT NULL,
+        leaf_raw_sha TEXT,
+        leaf_info_error TEXT,
+        is_current INTEGER NOT NULL DEFAULT 1 CHECK (is_current IN (0, 1)),
+        synced_at TEXT NOT NULL,
+        PRIMARY KEY (classroom_id, node_id)
+    )
+    """,
+    """
+    CREATE INDEX idx_library_nodes_current
+        ON library_nodes (classroom_id, is_current, chapter_position, position_path)
+    """,
+    """
+    CREATE TABLE library_materials (
+        material_id TEXT PRIMARY KEY,
+        classroom_id TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        raw_sha TEXT NOT NULL,
+        metadata_json TEXT NOT NULL,
+        extraction_status TEXT NOT NULL,
+        extraction_error TEXT,
+        extraction_version TEXT,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX idx_library_materials_course
+        ON library_materials (classroom_id, node_id)
+    """,
+    """
+    CREATE TABLE library_assets (
+        asset_id TEXT PRIMARY KEY,
+        material_id TEXT NOT NULL REFERENCES library_materials(material_id) ON DELETE CASCADE,
+        classroom_id TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+        page_number INTEGER,
+        label TEXT,
+        declared_type TEXT,
+        source_host TEXT NOT NULL,
+        source_fingerprint TEXT NOT NULL,
+        expected_size INTEGER,
+        status TEXT NOT NULL,
+        blob_sha TEXT,
+        media_type TEXT,
+        size_bytes INTEGER,
+        error_code TEXT,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX idx_library_assets_material
+        ON library_assets (material_id, kind, ordinal)
+    """,
+    """
+    CREATE TABLE library_documents (
+        document_id TEXT PRIMARY KEY,
+        material_id TEXT NOT NULL REFERENCES library_materials(material_id) ON DELETE CASCADE,
+        classroom_id TEXT NOT NULL,
+        asset_id TEXT,
+        ordinal INTEGER NOT NULL CHECK (ordinal >= 1),
+        locator TEXT NOT NULL,
+        title TEXT NOT NULL,
+        page_number INTEGER,
+        text_content TEXT NOT NULL,
+        text_sha TEXT NOT NULL,
+        extractor TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX idx_library_documents_material
+        ON library_documents (material_id, asset_id, ordinal)
+    """,
+    """
+    CREATE INDEX idx_library_documents_course
+        ON library_documents (classroom_id, material_id, ordinal)
+    """,
+    """
+    CREATE TABLE library_syncs (
+        sync_id TEXT PRIMARY KEY,
+        classroom_id TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT NOT NULL,
+        status TEXT NOT NULL,
+        chapter_raw_sha TEXT,
+        metrics_json TEXT NOT NULL,
+        error TEXT
+    )
+    """,
+    """
+    CREATE INDEX idx_library_syncs_course
+        ON library_syncs (classroom_id, finished_at)
+    """,
+)
+
+
+def _migrate_to_v2(conn: sqlite3.Connection) -> None:
+    for statement in _SCHEMA_V2:
+        conn.execute(statement)
+
+
+_SCHEMA_V3: tuple[str, ...] = (
+    """
+    CREATE TABLE library_exercises (
+        exercise_key TEXT PRIMARY KEY,
+        classroom_id TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        exercise_id TEXT NOT NULL,
+        sku_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        raw_sha TEXT NOT NULL,
+        problem_count INTEGER NOT NULL CHECK (problem_count >= 0),
+        objective_count INTEGER NOT NULL CHECK (objective_count >= 0),
+        official_key_count INTEGER NOT NULL CHECK (official_key_count >= 0),
+        revealed_key_count INTEGER NOT NULL CHECK (revealed_key_count >= 0),
+        missing_key_count INTEGER NOT NULL CHECK (missing_key_count >= 0),
+        subjective_count INTEGER NOT NULL CHECK (subjective_count >= 0),
+        unknown_count INTEGER NOT NULL CHECK (unknown_count >= 0),
+        malformed_key_count INTEGER NOT NULL CHECK (malformed_key_count >= 0),
+        extractor_version TEXT NOT NULL,
+        observed_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX idx_library_exercises_course
+        ON library_exercises (classroom_id, node_id)
+    """,
+    """
+    CREATE TABLE library_answer_evidence (
+        evidence_id TEXT PRIMARY KEY,
+        exercise_key TEXT NOT NULL,
+        problem_id TEXT NOT NULL,
+        answer_status TEXT NOT NULL,
+        official_key_json TEXT NOT NULL,
+        raw_sha TEXT NOT NULL,
+        extractor_version TEXT NOT NULL,
+        observed_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX idx_library_answer_evidence_exercise
+        ON library_answer_evidence (exercise_key, problem_id, evidence_id)
+    """,
+    """
+    CREATE TRIGGER library_answer_evidence_append_only_update
+        BEFORE UPDATE ON library_answer_evidence
+        BEGIN
+            SELECT RAISE(ABORT, 'library answer evidence is append-only');
+        END
+    """,
+    """
+    CREATE TRIGGER library_answer_evidence_append_only_delete
+        BEFORE DELETE ON library_answer_evidence
+        BEGIN
+            SELECT RAISE(ABORT, 'library answer evidence is append-only');
+        END
+    """,
+    """
+    CREATE TABLE library_exercise_problems (
+        exercise_key TEXT NOT NULL REFERENCES library_exercises(exercise_key) ON DELETE CASCADE,
+        problem_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL CHECK (ordinal >= 1),
+        problem_index INTEGER NOT NULL CHECK (problem_index >= 1),
+        problem_type TEXT NOT NULL,
+        raw_type TEXT,
+        type_text TEXT NOT NULL,
+        score REAL,
+        prompt TEXT NOT NULL,
+        options_json TEXT NOT NULL,
+        blanks_json TEXT NOT NULL,
+        max_attempts INTEGER,
+        attempts_used INTEGER,
+        is_right INTEGER CHECK (is_right IN (0, 1)),
+        is_show_answer INTEGER CHECK (is_show_answer IN (0, 1)),
+        answer_status TEXT NOT NULL,
+        official_key_kind TEXT,
+        official_key_json TEXT,
+        official_evidence_id TEXT REFERENCES library_answer_evidence(evidence_id),
+        history_json TEXT NOT NULL,
+        PRIMARY KEY (exercise_key, problem_id)
+    )
+    """,
+    """
+    CREATE INDEX idx_library_exercise_problems_order
+        ON library_exercise_problems (exercise_key, ordinal, problem_id)
+    """,
+)
+
+
+def _migrate_to_v3(conn: sqlite3.Connection) -> None:
+    for statement in _SCHEMA_V3:
+        conn.execute(statement)
+
+
 # Forward-only registry: key N upgrades a database from N-1 to N. Append new
 # entries when the schema evolves; never edit or remove a released migration.
-MIGRATIONS: Mapping[int, Migration] = {1: _migrate_to_v1}
+MIGRATIONS: Mapping[int, Migration] = {
+    1: _migrate_to_v1,
+    2: _migrate_to_v2,
+    3: _migrate_to_v3,
+}
 
 
 def get_user_version(conn: sqlite3.Connection) -> int:

@@ -1,0 +1,227 @@
+{
+  "cover": {
+    "errcode": 0,
+    "errmsg": "",
+    "data": {
+      "count": 2,
+      "qinghua": false,
+      "end": 1772000000000,
+      "title": "合成在线课件",
+      "cover": "https://assets.example.invalid/synthetic/cards-cover.jpg",
+      "start": 1771000000000,
+      "id": 96000001
+    }
+  },
+  "detlist": {
+    "errcode": 0,
+    "errmsg": "",
+    "data": {
+      "view_permission": 0,
+      "Title": "合成在线课件",
+      "Language": "zh-CN",
+      "Version": "1.6",
+      "Width": 780,
+      "Height": 540,
+      "HasCover": true,
+      "id": 96100001,
+      "ID": 96100001,
+      "Masters": [
+        {
+          "Shapes": [],
+          "Layouts": []
+        }
+      ],
+      "Fonts": [
+        {
+          "FontFamily": "合成字体",
+          "FontFile": "https://fonts.example.invalid/synthetic/placeholder"
+        }
+      ],
+      "Slides": [
+        {
+          "PageIndex": 1,
+          "SlideIndex": 1,
+          "SlideID": 96200001,
+          "Width": 780,
+          "Height": 540,
+          "Cover": "https://covers.example.invalid/synthetic/page-01.jpg",
+          "Thumbnail": "https://thumbs.example.invalid/synthetic/page-01-thumb.jpg",
+          "Shapes": [
+            {
+              "Type": "msoTextBox",
+              "ShapeType": 17,
+              "ID": 1,
+              "Left": 100,
+              "Top": 60,
+              "Width": 500,
+              "Height": 80,
+              "FontSize": 32,
+              "Paragraphs": [
+                {
+                  "SpaceBefore": 0,
+                  "SpaceAfter": 0,
+                  "SpaceWithin": 0,
+                  "ParagraphNumber": 0,
+                  "IndentLevel": 0,
+                  "SpaceLine": false,
+                  "Bound": {
+                    "Left": 0,
+                    "Top": 0,
+                    "Width": 500,
+                    "Height": 80
+                  },
+                  "Lines": [
+                    {
+                      "TextAlign": "left",
+                      "Html": "<p><b>合成示例标题</b></p>",
+                      "Bound": {
+                        "Left": 0,
+                        "Top": 0,
+                        "Width": 500,
+                        "Height": 40
+                      },
+                      "Texts": [
+                        {
+                          "Text": "合成示例标题",
+                          "Font": {
+                            "Name": "合成字体",
+                            "Symbol": false,
+                            "Underline": false,
+                            "RGB": 0,
+                            "Italic": false,
+                            "Strike": false,
+                            "Highlight": 0,
+                            "Subscript": false,
+                            "Superscript": false,
+                            "Bold": true,
+                            "Shadow": null,
+                            "Size": 32
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "SpaceBefore": 0,
+                  "SpaceAfter": 0,
+                  "SpaceWithin": 0,
+                  "ParagraphNumber": 0,
+                  "IndentLevel": 0,
+                  "SpaceLine": false,
+                  "Lines": [
+                    {
+                      "TextAlign": "left",
+                      "Html": "<p>这是用于契约测试的合成段落。</p>",
+                      "Texts": [
+                        {
+                          "Text": "这是用于契约测试的合成段落。",
+                          "Font": {
+                            "Name": "合成字体",
+                            "Symbol": false,
+                            "Underline": false,
+                            "RGB": 0,
+                            "Italic": false,
+                            "Strike": false,
+                            "Highlight": 0,
+                            "Subscript": false,
+                            "Superscript": false,
+                            "Bold": false,
+                            "Shadow": null,
+                            "Size": 20
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "Type": "msoPicture",
+              "ShapeType": 13,
+              "ID": 2,
+              "Left": 380,
+              "Top": 220,
+              "Width": 240,
+              "Height": 180,
+              "URL": "https://images.example.invalid/synthetic/diagram-a.png"
+            }
+          ]
+        },
+        {
+          "PageIndex": 2,
+          "SlideIndex": 2,
+          "SlideID": 96200002,
+          "Width": 780,
+          "Height": 540,
+          "Cover": "https://covers.example.invalid/synthetic/page-02.jpg",
+          "Thumbnail": "https://thumbs.example.invalid/synthetic/page-02-thumb.jpg",
+          "Shapes": [
+            {
+              "Type": "msoTextBox",
+              "ShapeType": 17,
+              "ID": 3,
+              "Left": 80,
+              "Top": 40,
+              "Width": 560,
+              "Height": 60,
+              "Paragraphs": [
+                {
+                  "Lines": [
+                    {
+                      "Texts": [
+                        {
+                          "Text": "含内嵌媒体的合成页"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "Type": "msoAutoShape",
+              "ShapeType": 1,
+              "ID": 4,
+              "Left": 120,
+              "Top": 150,
+              "Width": 480,
+              "Height": 270,
+              "URL": "https://images.example.invalid/synthetic/poster-a.png",
+              "file_title": "合成片段（00:30）",
+              "file_type": 1,
+              "viewed": false,
+              "playurl": "https://media.example.invalid/synthetic/clip-a.mp4?auth_key=REDACTED",
+              "playurls": {
+                "quality20": [
+                  "https://media.example.invalid/synthetic/clip-a-quality20.mp4?auth_key=REDACTED"
+                ],
+                "quality10": [
+                  "https://media.example.invalid/synthetic/clip-a-quality10.mp4?auth_key=REDACTED"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "problem_results": [
+        {
+          "id": 96300001,
+          "problem_type": 1,
+          "score": 2,
+          "cover": "https://images.example.invalid/synthetic/problem-cover.png",
+          "answer": null,
+          "problem_result": null,
+          "problemBullets": []
+        }
+      ],
+      "studentProblemStatus": {
+        "before_answer_time": false,
+        "full_score": 2,
+        "student_score": 0,
+        "answer_time": null
+      }
+    }
+  }
+}

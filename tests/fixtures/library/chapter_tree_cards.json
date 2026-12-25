@@ -1,0 +1,75 @@
+{
+  "success": true,
+  "data": {
+    "course_id": 91000002,
+    "course_name": "合成课程·在线课件型",
+    "course_chapter": [
+      {
+        "id": 92100001,
+        "name": "未分类教学活动",
+        "order": 1,
+        "section_leaf_list": [
+          {
+            "id": 93100001,
+            "name": "合成在线课件",
+            "order": 1,
+            "leaf_type": 7,
+            "leafinfo_id": 93100001,
+            "chapter_id": 92100001,
+            "section_id": 93100001,
+            "node_id": "synthetic-card-leaf-01",
+            "is_locked": false,
+            "is_show": true,
+            "is_assessed": false,
+            "is_score": true,
+            "is_open_type": false,
+            "start_time": 1771000000000,
+            "end_time": 1772000000000,
+            "score_deadline": 1772000000000
+          },
+          {
+            "id": 93100002,
+            "name": "合成旧式考试",
+            "order": 2,
+            "leaf_type": 5,
+            "leafinfo_id": 93100002,
+            "chapter_id": 92100001,
+            "section_id": 93100002,
+            "node_id": "synthetic-exam-leaf-02",
+            "is_locked": false,
+            "is_show": true,
+            "is_assessed": true,
+            "is_score": true,
+            "is_open_type": true,
+            "exam": {
+              "online_proctor": 0,
+              "is_offline": false,
+              "is_partial_participation": false
+            },
+            "start_time": 1771000000000,
+            "end_time": 1772000000000,
+            "score_deadline": 1772000000000
+          },
+          {
+            "id": 93100003,
+            "name": "合成课堂签到",
+            "order": 3,
+            "leaf_type": 8,
+            "leafinfo_id": 93100003,
+            "chapter_id": 92100001,
+            "section_id": 93100003,
+            "node_id": "synthetic-classroom-leaf-03",
+            "is_locked": false,
+            "is_show": true,
+            "is_assessed": true,
+            "is_score": false,
+            "is_open_type": true,
+            "start_time": 1771000000000,
+            "end_time": 1772000000000,
+            "score_deadline": null
+          }
+        ]
+      }
+    ]
+  }
+}
