@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Free mode discovery: the `yt-hw-free` skill can now be loaded to assess a task
+  when default CLI/library commands cannot cover real-time page work. The Agent
+  may proactively explain free mode and its risks (no policy gate/confirmation/
+  reconciliation, direct actions, shared login profile, human-run verification)
+  and ask for explicit authorization; it must not open a session or operate
+  pages before the user clearly agrees. README and docs aligned.
 - Free mode M3/M4 plus follow-up fixes:
   `snapshot` now accepts `--selector`, `--grep`, `--max-chars` and
   `--max-elements` (echoed in `filters`, counted by `grep_matches`, with

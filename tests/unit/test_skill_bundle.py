@@ -41,6 +41,7 @@ def test_repo_skill_bundle_contains_skill_and_reference() -> None:
     assert root.name == SKILL_NAME
     skill_text = (root / "SKILL.md").read_text(encoding="utf-8")
     assert "yt-hw questions --json" in skill_text
+    assert "yt-hw-free" in skill_text
     assert (root / "references" / "cli-contract.md").is_file()
 
 
@@ -150,6 +151,16 @@ def test_free_skill_is_bundled_listed_and_exportable(tmp_path: Path) -> None:
     assert "--grep" in skill_text
     assert "needs_human" in skill_text
     assert "haspopup" in skill_text
+    frontmatter = skill_text.split("---", 2)[1]
+    assert "主动介绍自由模式及风险" in frontmatter
+    assert "只有用户明确说" in frontmatter
+    assert "未授权前不得" in frontmatter
+    assert "如何介绍自由模式（用户还没选择时）" in skill_text
+    assert "没有策略闸门" in skill_text
+    assert "共享登录态" in skill_text
+    assert "验证与风控" in skill_text
+    assert "不代表明确选择" in skill_text
+    assert "不要为了促成授权而淡化" in skill_text
     assert "（草稿" not in skill_text
     contract = root / "references" / "cli-contract.md"
     assert contract.is_file()
@@ -185,6 +196,7 @@ def test_library_skill_is_bundled_listed_and_exportable(tmp_path: Path) -> None:
     assert "yt-hw library review --json" in skill_text
     assert "attempt_history" in skill_text
     assert "永远不是官方" in skill_text
+    assert "yt-hw-free" in skill_text
     assert (root / "references" / "cli-contract.md").is_file()
     contract_text = (root / "references" / "cli-contract.md").read_text(encoding="utf-8")
     assert "yt-hw library export" in contract_text
