@@ -37,6 +37,10 @@ class DataPaths:
         return self.home / "chrome-profile"
 
     @property
+    def previews_dir(self) -> Path:
+        return self.home / "previews"
+
+    @property
     def free_dir(self) -> Path:
         """Free-mode sessions and control files; never the default state ledger.
 

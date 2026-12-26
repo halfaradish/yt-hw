@@ -1,6 +1,6 @@
 # yt-hw
 
-在终端里处理雨课堂**全客观题作业**（单选、多选、判断、填空）：查看待办与剩余作答次数，用你选的解法生成答案，在人工确认和安全闸门下提交，并把每一步留在本机可查。
+在终端里处理雨课堂作业：**全客观题作业**（单选、多选、判断、填空）可查看待办与剩余作答次数，用你选的解法生成答案，在人工确认和安全闸门下提交，并把每一步留在本机可查。**主观题**采用“Agent 起草 → 用户预览并确认 → CLI 单次提交”，确认前不上传、不提交，也没有自动模式。
 
 另有一个与默认模式**并列**的**自由模式**：`yt-hw free open` 打开复用默认登录 profile 的可见 Chrome，加载 `yt-hw-free` skill 的 Agent 用通用页面原语自己读题、看课件、查公告、作答和点提交。它用来处理默认模式没有建模的页面任务，**没有策略闸门、人工确认或自动对账**，只在用户明确选择时使用，详见 [自由模式](docs/free-mode.md)。
 
@@ -12,6 +12,7 @@
 - **解法由你选**：自己的 OpenAI-compatible 模型、一份人工答案单，或让 Agent 窗口读题。无论哪种，返回的都只是候选答案，要经过本地校验和策略判定才可能提交。
 - **不会替你冒险**：每次提交前重新确认官方状态；只剩最后一次机会或置信度不够时停下，等你确认那一份精确答案；超时、断网、5xx 等结果不明时记为未决，只允许只读对账，不自动重发。
 - **有账可查**：提交、结果和原始证据保存在本机，`report` 随时回看。
+- **主观题先审后发**：`yt-hw subjective questions` 列主观题、允许的作答方式与题干链接；`yt-hw subjective propose` 固化正文和附件快照并生成预览；你在终端执行 `subjective approve` 后，`subjective submit` 才会上传已确认的附件并只提交一次。超时或 5xx 记为未决，不自动重发。
 - **课程资料也能离线用**：把课件、附件和传统练习同步到本机，归档/解码练习字体与题干图片，
   提取文字、搜索、主动回忆复习、查看错题快照并导出复习包。
 - **自由模式（页面全开）**：给 Agent 一个已登录的可见浏览器和与雨课堂无关的通用页面原语
@@ -22,7 +23,7 @@
 
 ## 开始之前
 
-- 以下边界针对**默认模式**：只处理你本人账号、当前选中的一门课、待办列表中的全客观题作业；不处理主观题、签到、讨论、考试。自由模式不受这些流程限制，但也因此没有任何自动安全保证，见 [自由模式](docs/free-mode.md)。
+- 以下边界针对**默认模式**：只处理你本人账号、当前选中的一门课、待办列表中的作业。客观题仍按逐题策略自动提交；主观题必须由你预览并执行 `subjective approve` 后，才能由 CLI 单次提交。仍不处理签到、讨论、考试。自由模式不受这些流程限制，但也因此没有任何自动安全保证，见 [自由模式](docs/free-mode.md)。
 - 只支持 `https://www.yuketang.cn`；接口或状态读不清时会报错或停下，不会猜。
 - 需要 Python 3.12+、[uv](https://docs.astral.sh/uv/) 和 Google Chrome；用 Edge 请设 `YT_HW_BROWSER_CHANNEL=msedge`。
 - 不做验证码/滑块绕过、多账号、多课程并行、云同步、代理池、常驻定时器、图形界面，也不会改你的 Agent 配置。
@@ -64,7 +65,9 @@ yt-hw run --solver manual --answers .\answers.json
 yt-hw skill path           # 查看内置 skill；或 export 到你的技能目录
 ```
 
-Agent 窗口按内置 skill 的流程用 `--solver agent` 调用同一个 `run`；不需要 API key，也不存在另一条提交路径。答案单格式、`skill export` 与完整命令见 [CLI 参考](docs/cli.md)。
+Agent 窗口对客观题按内置 skill 的流程用 `--solver agent` 调用同一个 `run`；主观题由 Agent
+起草并 `subjective propose`，再由用户执行 `subjective approve` / `subjective submit`。
+不需要 API key。答案单格式、`skill export` 与完整命令见 [CLI 参考](docs/cli.md)。
 
 ## 停下来时怎么办
 
@@ -83,6 +86,24 @@ yt-hw run                                 # 下一次 run 才会提交
 ```
 
 `approve` 确认的是「题目 + 规范化答案」的精确组合；答案改一个字就失效。完整规则见 [CLI 参考](docs/cli.md#人工复核与最后机会)。
+
+## 主观题：预览、确认、单次提交
+
+主观题不走 `run`，也没有 `auto` 模式。Agent 可以起草并生成提案，但**人工确认和提交是用户动作**：
+
+```powershell
+yt-hw subjective questions --json
+# 根据题干写 subjective-answers.json（格式见主观题文档）
+yt-hw subjective propose --solver agent --answers .\subjective-answers.json
+# 打开输出里的 preview_path 核对正文、附件、指纹和剩余次数
+yt-hw subjective approve <proposal_id>   # 仅用户执行；只记录精确答案哈希
+yt-hw subjective submit <proposal_id>    # 上传已确认附件并只 POST 一次
+```
+
+`propose` 会把附件复制到本机不可变 blob；确认后你仍可用 `subjective preview --answers` 重新查看。
+提交前会重新 GET 最新状态并校验确认哈希；附件上传发生在确认之后，上传失败尚未提交。POST
+超时/5xx 会保留 `unknown`，用 `yt-hw sync` 只读对账，**不要重复提交**。
+详见 [主观题：提案、确认与单次提交](docs/subjective.md)。
 
 ## 自由模式：把页面交给 Agent（没有安全闸门）
 
@@ -139,6 +160,7 @@ yt-hw library export .\course-materials
 ## 更多文档
 
 - [CLI 参考：安装、命令、退出码、答案单格式、配置项](docs/cli.md)
+- [主观题：提案、确认与单次提交](docs/subjective.md)
 - [课程资料库：命令、资料类型、复习与导出](docs/library.md)
 - [自由模式：共享登录 profile、命令契约、授权与边界](docs/free-mode.md)
 - [Agent skill：作业](skills/yt-hw-homework/SKILL.md) / [资料库](skills/yt-hw-library/SKILL.md) / [自由模式](skills/yt-hw-free/SKILL.md)

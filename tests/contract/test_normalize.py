@@ -12,6 +12,7 @@ from yt_hw.adapters.font.decoder import OUTLINE_DECODE_VERSION
 from yt_hw.adapters.yuketang.normalize import (
     collect_image_urls,
     decode_html,
+    decode_html_details,
     parse_assignment_plan,
     parse_course_detail,
     parse_course_list,
@@ -49,6 +50,7 @@ def raw_problem(
     blank_count: int | None = None,
     problem_type: int = 1,
     score: float = 1.0,
+    allow_results: list[str] | None = None,
 ) -> dict[str, object]:
     content: dict[str, object] = {
         "Type": type_name,
@@ -59,6 +61,8 @@ def raw_problem(
     }
     if blanks is not None:
         content["Blanks"] = blanks
+    if allow_results is not None:
+        content["AllowResults"] = allow_results
     result: dict[str, object] = {
         "index": index,
         "problem_id": problem_id,
@@ -87,6 +91,83 @@ def test_decode_html_only_decrypts_spans_and_extracts_images() -> None:
 def test_decode_html_unknown_encrypted_character_fails_closed() -> None:
     with pytest.raises(FontDecodeError):
         decode_html('<span class="xuetangx-com-encrypted-font">丙</span>', {"甲": "正"})
+
+
+def test_decode_html_details_resolves_links_and_decodes_link_text() -> None:
+    details = decode_html_details(
+        '<p>见 <a href="/assets/guide.docx" title="作业说明">'
+        '<span class="xuetangx-com-encrypted-font">甲</span></a>；'
+        '<a href="javascript:alert(1)">忽略</a></p>',
+        {"甲": "说明书"},
+    )
+
+    assert details.text == "见 说明书；忽略"
+    assert [(link.url, link.text, link.title) for link in details.links] == [
+        (
+            "https://www.yuketang.cn/assets/guide.docx",
+            "说明书",
+            "作业说明",
+        )
+    ]
+
+
+def test_parse_subjective_problem_extracts_allow_results_and_links() -> None:
+    raw = {
+        "data": {
+            "problems": [
+                raw_problem(
+                    1,
+                    900001,
+                    "ShortAnswer",
+                    '<p><a href="https://files.example.invalid/lesson.docx">附件</a></p>'
+                    "<p>请提交 PDF。</p>",
+                    problem_type=5,
+                    allow_results=["text", "pic", "file"],
+                    user={"count": 1, "my_count": 0},
+                )
+            ]
+        }
+    }
+
+    (problem,) = parse_exercise_problems(
+        raw,
+        leaf_id="leaf-1",
+        exercise_id="ex-1",
+        mapping={},
+        image_refs={},
+    )
+
+    assert problem.type is QuestionType.SUBJECTIVE
+    assert problem.allow_results == ("text", "pic", "file")
+    assert [(link.url, link.text) for link in problem.links] == [
+        ("https://files.example.invalid/lesson.docx", "附件")
+    ]
+    assert "请提交 PDF" in problem.stem
+
+    changed = raw | {
+        "data": {
+            "problems": [
+                raw_problem(
+                    1,
+                    900001,
+                    "ShortAnswer",
+                    '<p><a href="https://files.example.invalid/lesson.docx">附件</a></p>'
+                    "<p>请提交 PDF。</p>",
+                    problem_type=5,
+                    allow_results=["file"],
+                    user={"count": 1, "my_count": 0},
+                )
+            ]
+        }
+    }
+    (changed_problem,) = parse_exercise_problems(
+        changed,
+        leaf_id="leaf-1",
+        exercise_id="ex-1",
+        mapping={},
+        image_refs={},
+    )
+    assert changed_problem.fingerprint != problem.fingerprint
 
 
 def test_parse_course_list_and_detail_ignore_missing_sku() -> None:
@@ -289,6 +370,68 @@ def test_parse_snapshots_preserves_absent_and_explicit_states() -> None:
     assert second.revealed_answers == {"1": ["12H"], "2": ["56H"]}
     assert second.remaining == 1
     assert second.derive_status() is ProblemStateStatus.OPEN
+
+
+def test_parse_subjective_snapshot_preserves_status_grade_and_answer_filelist() -> None:
+    raw = {
+        "data": {
+            "problems": [
+                raw_problem(
+                    1,
+                    600009,
+                    "ShortAnswer",
+                    "<p>essay</p>",
+                    problem_type=5,
+                    user={
+                        "count": 1,
+                        "my_count": 1,
+                        "status": 4,
+                        "my_score": "9.50",
+                        "is_right": False,
+                        "my_answer": {
+                            "content": "",
+                            "time": "0",
+                            "oSubject": {
+                                "attachments": {
+                                    "filelist": [
+                                        {
+                                            "fileName": "es.pdf",
+                                            "fileUrl": "https://cdn.example.invalid/es.pdf",
+                                            "fileType": "pdf",
+                                            "fileSize": "175.65KB",
+                                            "_fileSize": 179862,
+                                        }
+                                    ]
+                                }
+                            },
+                        },
+                    },
+                )
+            ]
+        }
+    }
+    snapshots = parse_exercise_snapshots(
+        raw,
+        leaf_id="40001",
+        exercise_id="500005",
+        observed_at=T0,
+        raw_hash="abc123",
+        id_factory=lambda: uuid4(),
+    )
+    snapshot = snapshots[0]
+    assert snapshot.status == 4
+    assert snapshot.my_score == 9.5
+    assert snapshot.is_right is False
+    assert snapshot.derive_subjective_status() is ProblemStateStatus.GRADED
+    assert snapshot.subjective_answer is not None
+    assert snapshot.subjective_answer.content == ""
+    assert snapshot.subjective_answer.time == "0"
+    file_item = snapshot.subjective_answer.attachments[0]
+    assert file_item.file_name == "es.pdf"
+    assert file_item.file_url == "https://cdn.example.invalid/es.pdf"
+    assert file_item.file_type == "pdf"
+    assert file_item.file_size == "175.65KB"
+    assert file_item.size_bytes == 179862
 
 
 def test_parse_exercise_problems_decodes_types_options_blanks_and_images() -> None:

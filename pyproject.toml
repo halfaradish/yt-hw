@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "yt-hw"
 version = "0.2.0"
-description = "Bounded, auditable auto-answering CLI for Yuketang objective homework"
+description = "Bounded, auditable CLI for Yuketang objective homework and human-confirmed subjective submissions"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
@@ -23,6 +23,7 @@ classifiers = [
   "Topic :: Education",
 ]
 dependencies = [
+  "cryptography>=43,<48",
   "fonttools>=4.50,<5",
   "httpx>=0.27,<1",
   "platformdirs>=4.2,<5",

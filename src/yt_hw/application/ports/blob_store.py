@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Protocol
 
@@ -11,6 +12,11 @@ class BlobStore(Protocol):
 
     def put(self, data: bytes) -> str:
         """Store bytes and return their lowercase SHA-256 hex digest."""
+
+        ...
+
+    def put_stream(self, chunks: Iterable[bytes]) -> str:
+        """Store streamed chunks and return their lowercase SHA-256 hex digest."""
 
         ...
 

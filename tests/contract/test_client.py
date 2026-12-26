@@ -1,22 +1,29 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from tests.factories import make_problem
 from yt_hw.adapters.font import OutlineFontDecoder
 from yt_hw.adapters.http import DownloadedResource
 from yt_hw.adapters.yuketang.browser_session import HttpResponse
 from yt_hw.adapters.yuketang.client import YuketangClient
 from yt_hw.adapters.yuketang.normalize import parse_course_detail, parse_todo
+from yt_hw.adapters.yuketang.upload import OssUploader
 from yt_hw.domain.errors import RateLimited, SubmissionNotSent, SubmissionUncertain
 from yt_hw.domain.model.course import CourseSummary
 from yt_hw.domain.model.enums import QuestionType
 from yt_hw.domain.model.problem import Problem
+from yt_hw.domain.model.subjective import SubjectiveAttachment
 
 FIXTURE_FONT = Path(__file__).parents[1] / "fixtures" / "fonts" / "obfuscated_sample.ttf"
 T0 = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
@@ -114,6 +121,9 @@ class DictBlobs:
         digest = hashlib.sha256(data).hexdigest()
         self.data[digest] = data
         return digest
+
+    def put_stream(self, chunks: Iterable[bytes]) -> str:
+        return self.put(b"".join(chunks))
 
     def get(self, sha256: str) -> bytes:
         return self.data[sha256]
@@ -386,3 +396,104 @@ def test_missing_csrf_fails_before_sending() -> None:
 def test_shortcut_course_fixture_is_complete() -> None:
     assert isinstance(COURSE, CourseSummary)
     assert COURSE.course_name == "测试课程"
+
+
+def _synthetic_upload_token() -> str:
+    seed = "xuetangX2014"
+    pad = 43 - len(seed)
+    key_text = seed + "RainClassroom"[pad % len("RainClassroom")] * pad
+    material = base64.b64decode(key_text + "=")
+    payload = {
+        "credentials": {
+            "AccessKeyId": "AKID",
+            "AccessKeySecret": "SECRET",
+            "SecurityToken": "STS",
+            "BucketName": "bucket-test",
+            "UploadDir": "exercise_attachment/0/day/1/2/3",
+            "Expiration": "2099-01-01T00:00:00Z",
+        },
+        "cdn_host": "https://cdn.example.invalid",
+    }
+    inner = base64.b64encode(json.dumps(payload).encode("utf-8"))
+    padding = 16 - (len(inner) % 16)
+    padded = inner + bytes([padding]) * padding
+    encryptor = Cipher(
+        algorithms.AES(material[:32]),
+        modes.CBC(material[:16]),
+    ).encryptor()
+    ciphertext = encryptor.update(padded) + encryptor.finalize()
+    return base64.b64encode(ciphertext).decode("ascii")
+
+
+def test_subjective_upload_uses_encrypted_sts_and_submit_builds_answer_object() -> None:
+    token = _synthetic_upload_token()
+    session = FakeSession(
+        {
+            (
+                "GET",
+                "/pc/upload_info/exercise_attachment/",
+            ): _json_response({"success": True, "data": {"upload": token}}),
+            ("POST", POST_PATH): _json_response({"success": True, "data": {}}),
+        }
+    )
+    blobs = DictBlobs()
+    attachment_bytes = b"%PDF-1.4 synthetic"
+    digest = blobs.put(attachment_bytes)
+    oss_requests: list[httpx.Request] = []
+
+    def oss_handler(request: httpx.Request) -> httpx.Response:
+        oss_requests.append(request)
+        return httpx.Response(200)
+
+    client = YuketangClient(
+        session=session,  # type: ignore[arg-type]
+        downloader=FakeDownloader({}),  # type: ignore[arg-type]
+        blob_store=blobs,
+        decoder=OutlineFontDecoder(),
+        clock=FixedClock(),
+        oss_uploader=OssUploader(transport=httpx.MockTransport(oss_handler), retries=0),
+    )
+    attachment = SubjectiveAttachment(
+        sha256=digest,
+        file_name="answer.pdf",
+        media_type="application/pdf",
+        size=len(attachment_bytes),
+    )
+    uploaded = client.upload_subjective_attachments(COURSE, "500005", "700001", (attachment,))
+    assert len(uploaded) == 1
+    assert uploaded[0].file_name == "answer.pdf"
+    assert uploaded[0].file_type == "pdf"
+    assert uploaded[0].file_size == f"{len(attachment_bytes)}B"
+    assert uploaded[0].size_bytes == len(attachment_bytes)
+    assert uploaded[0].file_url.startswith(
+        "https://cdn.example.invalid/exercise_attachment/0/day/1/2/3/"
+    )
+    assert session.requests[-1]["path"] == "/pc/upload_info/exercise_attachment/"
+    assert session.requests[-1]["params"] == {"exercise_id": "500005", "problem_id": "700001"}
+    assert len(oss_requests) == 1
+    assert oss_requests[0].content == attachment_bytes
+    assert oss_requests[0].headers["x-oss-security-token"] == "STS"
+
+    problem = make_problem(
+        QuestionType.SUBJECTIVE,
+        problem_id="700001",
+        leaf_id="40001",
+        exercise_id="500005",
+    )
+    receipt = client.submit_subjective(COURSE, problem, "<p>正文</p>", uploaded)
+    assert receipt.accepted is True
+    payload = session.requests[-1]["json_body"]
+    assert payload["classroom_id"] == 900001
+    assert payload["problem_id"] == 700001
+    assert payload["content"] == "<p>正文</p>"
+    assert payload["time"] == "0"
+    assert payload["oSubject"]["isuploading"] is False
+    file_item = payload["oSubject"]["attachments"]["filelist"][0]
+    assert file_item == {
+        "fileName": "answer.pdf",
+        "fileUrl": uploaded[0].file_url,
+        "fileType": "pdf",
+        "fileSize": f"{len(attachment_bytes)}B",
+        "_fileSize": len(attachment_bytes),
+    }
+    assert "X-CSRFToken" in session.requests[-1]["headers"]

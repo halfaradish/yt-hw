@@ -29,6 +29,30 @@ All notable changes to this project are documented here. The format follows
   records the shared-login decision and accepted trade-offs). The draft ADR 0008
   design is now implemented; the old `free-profile/` directory is no longer
   used.
+- P0 subjective read-only preparation: `yt-hw subjective questions --json` lists
+  open subjective questions with `allow_results`, resolved stem links, local
+  images, fingerprint and remaining attempts, without creating proposals or
+  submissions.
+- `yt-hw subjective preview --answers FILE`: validates a fingerprint-bound local
+  answer sheet (plain text, sanitized HTML and local attachments), computes an
+  answer hash and writes a self-contained HTML preview under `previews/`.
+  No upload, proposal, confirmation or submission is created.
+- P1 subjective proposal/approval/single-submit workflow:
+  `yt-hw subjective propose --solver agent|manual --answers FILE` snapshots
+  attachments into immutable blobs and writes a READY `kind=subjective`
+  `AnswerProposal` with a fingerprint-bound `answer_hash`;
+  `yt-hw subjective list` is offline; `yt-hw subjective approve ID` is an
+  interactive **user** action that records only a hash-bound `Confirmation`;
+  `yt-hw subjective submit ID` re-GETs state, pre-writes the attempt, POSTs
+  once, and reconciles into `submitted`/`graded`/`not_applied`/`unknown`.
+  Ambiguous POST results are never retried; `sync` reconciles them read-only.
+- P2 OSS attachment upload: decrypts the short-lived exercise attachment STS
+  token, uploads confirmed blobs with a minimal OSS PutObject signer (no browser
+  cookies), builds the web client's `oSubject.attachments.filelist` shape and
+  submits the subjective `problem_apply` answer object. Added `cryptography`.
+- Subjective snapshots retain `status`, `submit_time`, `my_answer.content` and
+  attachment `filelist`; new `submitted`/`graded` statuses avoid treating
+  `is_right` as a grade for subjective questions.
 
 ## [0.2.0] - 2026-12-25
 

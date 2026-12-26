@@ -11,7 +11,7 @@ from yt_hw.domain.model.attempt import AttemptRecord
 from yt_hw.domain.model.course import CourseSummary
 from yt_hw.domain.model.enums import AttemptStatus, OutcomeClassification
 from yt_hw.domain.model.snapshot import ProblemSnapshot
-from yt_hw.domain.rules.outcome import derive_outcome
+from yt_hw.domain.rules.outcome import derive_outcome, derive_subjective_outcome
 
 
 def _accepted_hint(attempt: AttemptRecord) -> bool | None:
@@ -21,7 +21,10 @@ def _accepted_hint(attempt: AttemptRecord) -> bool | None:
     if status is None:
         return None
     if 200 <= status < 300:
-        return attempt.status is not AttemptStatus.UNKNOWN
+        # A 2xx response may have reached the server even when the post-write
+        # GET has not shown a state change yet. Treating an unresolved 2xx as
+        # "not applied" would permit a duplicate submission after sync.
+        return True
     if 400 <= status < 500:
         return False
     return None
@@ -61,6 +64,10 @@ class ReconcileService:
                 classification=OutcomeClassification.UNKNOWN,
                 message="找不到提交前快照，无法自动判断",
             )
+        proposal = self._store.get_proposal(attempt.proposal_id)
+        is_subjective = (
+            proposal is not None and proposal.kind == "subjective"
+        ) or attempt.payload_json.get("kind") == "subjective"
         try:
             state_bundle = self._gateway.fetch_states(course, attempt.leaf_id)
         except (LoginExpired, SessionUnavailable):
@@ -85,13 +92,22 @@ class ReconcileService:
             )
 
         accepted = _accepted_hint(attempt)
-        outcome = derive_outcome(
-            attempt.id,
-            before,
-            after,
-            accepted=accepted,
-            created_at=self._clock.now(),
-        )
+        if is_subjective:
+            outcome = derive_subjective_outcome(
+                attempt.id,
+                before,
+                after,
+                accepted=accepted,
+                created_at=self._clock.now(),
+            )
+        else:
+            outcome = derive_outcome(
+                attempt.id,
+                before,
+                after,
+                accepted=accepted,
+                created_at=self._clock.now(),
+            )
         if outcome.classification is OutcomeClassification.UNKNOWN:
             updated = attempt.with_changes(
                 status=AttemptStatus.UNKNOWN,

@@ -41,6 +41,8 @@ class ReviewService:
 
     def approve(self, proposal_id: str, settings: PolicySettings) -> Confirmation:
         proposal = self._require_proposal(proposal_id)
+        if proposal.kind != "objective":
+            raise ConfigError("主观题提案请使用 yt-hw subjective approve")
         if proposal.status is not ProposalStatus.READY:
             raise ConfigError("只有 ready 状态的提案可以确认")
         if proposal.validation_issues:
@@ -85,6 +87,8 @@ class ReviewService:
         explanation: str = "人工复核修改",
     ) -> AnswerProposal:
         original = self._require_proposal(proposal_id)
+        if original.kind != "objective":
+            raise ConfigError("主观题提案不能使用 review edit；请修改答案单后重新 propose")
         problem = self._store.get_problem(original.problem_id)
         snapshot = self._store.get_snapshot(original.snapshot_id)
         if problem is None or snapshot is None:

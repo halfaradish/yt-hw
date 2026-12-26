@@ -13,8 +13,11 @@
 处理范围：
 
 - 当前登录学生账号下，本人选择的一门课程中，待办列表里的**全客观题作业**
-  （单选、多选、判断、填空）。
-- 查看题型、分值、作答次数与状态；生成可审计的答案提案；按明确策略提交并复核。
+  （单选、多选、判断、填空）和**主观题作业**。
+- 客观题：查看题型、分值、作答次数与状态；生成可审计的答案提案；按明确策略提交并复核。
+- 主观题：读取题型、允许作答方式、题干链接与本地图片；Agent 起草本地答案单，`propose` 固化
+  正文/附件快照并生成安全 HTML 预览；**用户**执行 `approve` 记录精确答案哈希后，CLI 才上传
+  已确认附件并单次提交、GET 对账。没有 `auto` 模式；自动提交路径仍只处理全客观题。
 - 独立的只读课程资料库（M1/M2/M3 + v0.2 复习闭环）：章节/叶子元数据、附件原件、在线课件
   JSON/整页图/图片、传统练习官方证据与可读题面/字体图片、主动回忆和只追加错题快照；
   传统练习官方证据分类与离线复习、离线文本提取与检索、去 URL/签名的离线导出；没有提交或
@@ -23,7 +26,7 @@
 
 明确不做：
 
-- 主观题、未知题型、课堂签到、讨论、考试、自动播放视频。
+- 主观题图片 `pic` 作答、主观题自动提交/无人值守提交、未知题型、课堂签到、讨论、考试、自动播放视频。
 - 多账号、多课程并行、云同步、代理池、验证码/滑块绕过或 DOM 自动点击。
 - 对没有验证过的学校私有部署作兼容承诺。当前只允许
   `https://www.yuketang.cn`；其他 host 在发出请求前直接拒绝。
@@ -57,6 +60,11 @@ login (headed, human QR)
   -> ingest (GET only)                  作业原文 / 字体 / 图片 -> blobs
                                         -> 解码后的 Problem + ProblemSnapshot -> SQLite
   -> questions (GET only)               待办 -> 当前 OPEN 客观题（题面/本地图片/fingerprint）
+  -> subjective questions (GET only)    待办 -> 当前 OPEN 主观题（allow_results/links/fingerprint）
+  -> subjective preview (local only)    本地答案单 -> 校验/哈希/净化 -> 自包含 HTML 预览
+  -> subjective propose                 校验/固化附件 blob -> 主观题 AnswerProposal + preview
+  -> subjective approve (human)         显示摘要 -> 用户确认 -> Confirmation(answer_hash)
+  -> subjective submit                  upload STS -> OSS -> filelist -> GET -> POST once -> GET
   -> propose                            求解器 -> 本地格式校验 -> AnswerProposal
   -> review                             查看、编辑、对精确答案 approve
   -> run
@@ -79,7 +87,8 @@ login (headed, human QR)
 ### 3.1 资源与证据
 
 - `blobs` 为内容寻址（SHA-256）的原始字节：作业 HTTP 原文、动态字体、题目图片、
-  提交响应体。目录布局 `blobs/<前两位>/<sha256>`，写入为原子替换，读出时校验摘要。
+  主观题答案已确认附件、提交响应体。目录布局 `blobs/<前两位>/<sha256>`，写入为原子替换，
+  读出时校验摘要；主观题提案只引用 blob 哈希，之后不再读取原路径。
 - SQLite 保存：settings、exercise/problems 当前版本、只追加的 snapshots、proposals、
   confirmations、attempts、outcomes 与 events；schema v4 的独立 library_* 表包含
   课程、章节、节点、资料、资源、文本文档、同步记录，以及传统练习当前视图、题目、只追加的
@@ -91,7 +100,7 @@ login (headed, human QR)
 
 ## 4. 安全不变量
 
-以下各条只对**默认模式**成立；自由模式不套用，见 §10。
+以下 1–12 条只对**默认模式**成立；自由模式不套用，见 §10。
 
 1. **不自动重发非幂等提交。** 每次 POST 前必须先把 `AttemptRecord(status=prepared)`
    COMMIT 到 SQLite。POST 超时、连接中断或 5xx 都变成 `unknown`，本轮立即停止；之后的
@@ -100,8 +109,11 @@ login (headed, human QR)
    新 snapshot；不使用旧缓存中的次数/状态来放行。
 3. **求解器无提交权。** LLM/人工求解器只返回 `ProposalDraft`。所有答案都要经过本地
    格式校验并写入 `AnswerProposal`；只有 `PolicyService` 的 `allowed=True` 才能进入 POST。
-4. **只处理全客观题。** 作业只要含有主观题或未知题型，`AssignmentPlan.objective` 为
-   false，`run` 不 ingest、不求解、不提交；单题的策略层再检查一次。
+4. **自动提交只处理全客观题。** 作业只要含有主观题或未知题型，`AssignmentPlan.objective` 为
+   false，`run` 不 ingest、不求解、不提交；单题的策略层再检查一次。主观题使用独立路径：
+   `propose` 只写本机；`approve` 是交互式用户动作，绑定精确 `answer_hash`；`submit` 先确认
+   再上传附件，预写 `AttemptRecord(prepared)` 后只 POST 一次，超时/5xx 进入 `unknown` 并由
+   `sync` 只读对账。没有自动重试或后台任务。
 5. **最后机会人工确认绑定精确答案。** `remaining == 1` 时必须有一条
    `Confirmation(problem_id, answers_hash)`，绑定的是规范化答案的 SHA-256，不是提案 ID。
    改一个空格/选项都会失配；`review approve` 本身不发送任何请求。
@@ -118,7 +130,12 @@ login (headed, human QR)
 11. **外部 Agent 不是旁路。** `questions --json` 只读导出当前 OPEN 客观题；
     `--solver agent` 仍只返回 `ProposalDraft`，每条答案以 `fingerprint` 绑定最新题目，
     逐题失败只影响该题，缺失置信度仍为 `None` 并触发低置信度闸门。没有独立于
-    `ProposalService` / `RunService` 的提交路径。`skills/` 只是使用说明，不是安全沙箱。
+   客观题独立于 `ProposalService` / `RunService` 的提交路径；主观题走第 12 条的受控路径。
+   `skills/` 只是使用说明，不是安全沙箱。
+12. **主观题先审后发。** `subjective propose` 不联网写平台；`subjective approve` 只记录
+    题目、正文 HTML 与附件 SHA-256 列表组成的 `answer_hash`；`subjective submit` 只接受
+    与当前题目指纹、当前状态、精确确认都匹配的 READY 提案。附件在确认后上传，上传本身可
+    重试，但 `problem_apply` 只发一次；未决期间拒绝新的提交。`is_right` 不作为主观题成绩。
 
 ### 4.1 策略判定顺序
 

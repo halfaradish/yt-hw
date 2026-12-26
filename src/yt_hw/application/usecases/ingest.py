@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 
 from yt_hw.application.ports.clock import Clock
 from yt_hw.application.ports.gateway import YuketangGateway
@@ -38,8 +39,20 @@ class IngestService:
             decode_version=bundle.decode_version,
         )
 
-    def ingest_one(self, course: CourseSummary, leaf_id: str) -> ExerciseBundle:
+    def ingest_one(
+        self,
+        course: CourseSummary,
+        leaf_id: str,
+        *,
+        deadline: datetime | None = None,
+    ) -> ExerciseBundle:
         bundle = self._gateway.fetch_exercise(course, leaf_id)
+        if deadline is not None and bundle.leaf.deadline is None:
+            bundle = bundle.model_copy(
+                update={
+                    "leaf": bundle.leaf.model_copy(update={"deadline": deadline}),
+                }
+            )
         self._store.save_exercise_bundle(bundle)
         return bundle
 
@@ -51,6 +64,6 @@ class IngestService:
         plan = PlanService(self._gateway, self._clock).build(course, leaf_ids)
         results: list[IngestResult] = []
         for assignment in eligible_assignments(plan):
-            bundle = self.ingest_one(course, assignment.leaf_id)
+            bundle = self.ingest_one(course, assignment.leaf_id, deadline=assignment.deadline)
             results.append(self.summarize(bundle))
         return results

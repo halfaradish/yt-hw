@@ -6,6 +6,7 @@ import json
 import mimetypes
 import re
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -25,7 +26,15 @@ from yt_hw.adapters.yuketang.normalize import (
     parse_leaf_info,
     parse_todo,
 )
-from yt_hw.adapters.yuketang.payload import build_problem_apply_payload
+from yt_hw.adapters.yuketang.payload import (
+    build_problem_apply_payload,
+    build_problem_apply_subjective_payload,
+)
+from yt_hw.adapters.yuketang.upload import (
+    OssUploader,
+    decrypt_upload_token,
+    make_object_name,
+)
 from yt_hw.application.ports.blob_store import BlobStore
 from yt_hw.application.ports.clock import Clock
 from yt_hw.application.ports.gateway import SubmitReceipt
@@ -34,6 +43,7 @@ from yt_hw.domain.errors import (
     GatewayError,
     LoginExpired,
     RateLimited,
+    StorageError,
     SubmissionNotSent,
     SubmissionUncertain,
 )
@@ -45,6 +55,8 @@ from yt_hw.domain.model.problem import (
     LeafInfo,
     Problem,
 )
+from yt_hw.domain.model.subjective import SubjectiveAttachment, UploadedAttachment
+from yt_hw.domain.rules.subjective import format_upload_size
 
 _RETRY_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*seconds", re.IGNORECASE)
 
@@ -61,6 +73,7 @@ class YuketangClient:
         decoder: OutlineFontDecoder,
         clock: Clock,
         id_factory: Callable[[], object] = uuid4,
+        oss_uploader: OssUploader | None = None,
     ) -> None:
         self._session = session
         self._downloader = downloader
@@ -68,6 +81,7 @@ class YuketangClient:
         self._decoder = decoder
         self._clock = clock
         self._id_factory = id_factory
+        self._oss = oss_uploader or OssUploader()
 
     def ensure_ready(self) -> None:
         """Fail closed before a command if login is missing or a challenge is visible."""
@@ -199,6 +213,79 @@ class YuketangClient:
         answers: Sequence[str],
     ) -> SubmitReceipt:
         payload = build_problem_apply_payload(course.classroom_id, problem, answers)
+        return self._post_problem_apply(course, payload)
+
+    def submit_subjective(
+        self,
+        course: CourseSummary,
+        problem: Problem,
+        content_html: str,
+        attachments: Sequence[UploadedAttachment],
+    ) -> SubmitReceipt:
+        payload = build_problem_apply_subjective_payload(
+            course.classroom_id,
+            problem,
+            content_html,
+            attachments,
+        )
+        return self._post_problem_apply(course, payload)
+
+    def upload_subjective_attachments(
+        self,
+        course: CourseSummary,
+        exercise_id: str,
+        problem_id: str,
+        attachments: Sequence[SubjectiveAttachment],
+    ) -> tuple[UploadedAttachment, ...]:
+        if not attachments:
+            return ()
+        response = self._session.request(
+            "GET",
+            "/pc/upload_info/exercise_attachment/",
+            params={"exercise_id": exercise_id, "problem_id": problem_id},
+            headers=self._headers_for(course),
+        )
+        payload = self._expect_json(response, "读取附件上传凭据")
+        if payload.get("success") is False:
+            raise GatewayError(f"读取附件上传凭据失败: {payload.get('msg') or 'unknown error'}")
+        data = payload.get("data")
+        encrypted = data.get("upload") if isinstance(data, dict) else None
+        if not isinstance(encrypted, str) or not encrypted:
+            raise GatewayError("附件上传凭据响应缺少 data.upload")
+        credentials = decrypt_upload_token(encrypted)
+        if credentials.expiration is not None and credentials.expiration <= self._clock.now():
+            raise GatewayError("附件上传凭据已过期，请重新运行")
+        uploaded: list[UploadedAttachment] = []
+        for attachment in attachments:
+            try:
+                data_bytes = self._blobs.get(attachment.sha256)
+            except KeyError as exc:
+                raise StorageError(f"缺少附件 blob {attachment.sha256[:12]}…") from exc
+            if len(data_bytes) != attachment.size:
+                raise StorageError(f"附件 blob 大小不一致: {attachment.file_name}")
+            object_name = make_object_name(credentials.upload_dir, attachment.file_name)
+            file_url = self._oss.upload(
+                credentials,
+                object_name,
+                data_bytes,
+                attachment.media_type or "application/octet-stream",
+            )
+            uploaded.append(
+                UploadedAttachment(
+                    file_name=attachment.file_name,
+                    file_url=file_url,
+                    file_type=Path(attachment.file_name).suffix.lower().lstrip("."),
+                    file_size=format_upload_size(attachment.size),
+                    size_bytes=attachment.size,
+                )
+            )
+        return tuple(uploaded)
+
+    def _post_problem_apply(
+        self,
+        course: CourseSummary,
+        payload: dict[str, Any],
+    ) -> SubmitReceipt:
         csrf = self._session.csrf_token()
         if not csrf:
             raise SubmissionNotSent("缺少 CSRF cookie；请重新运行 yt-hw login")

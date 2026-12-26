@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -126,6 +127,9 @@ class MemoryBlobStore:
         digest = hashlib.sha256(data).hexdigest()
         self._blobs[digest] = data
         return digest
+
+    def put_stream(self, chunks: Iterable[bytes]) -> str:
+        return self.put(b"".join(chunks))
 
     def get(self, sha256: str) -> bytes:
         return self._blobs[sha256]

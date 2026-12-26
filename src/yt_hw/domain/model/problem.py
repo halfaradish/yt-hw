@@ -43,6 +43,14 @@ class ImageRef(DomainModel):
     alt: str = ""
 
 
+class QuestionLink(DomainModel):
+    """A link embedded in a question stem, such as an assignment attachment."""
+
+    url: str
+    text: str
+    title: str = ""
+
+
 class Problem(DomainModel):
     """A normalized question, independent of any platform DTO."""
 
@@ -54,6 +62,8 @@ class Problem(DomainModel):
     options: tuple[Option, ...] = ()
     blanks: tuple[Blank, ...] = ()
     images: tuple[ImageRef, ...] = ()
+    allow_results: tuple[str, ...] = ()
+    links: tuple[QuestionLink, ...] = ()
     fingerprint: str
     decode_version: str
 

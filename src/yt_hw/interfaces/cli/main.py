@@ -34,6 +34,9 @@ from yt_hw.application.results import (
     ReportData,
     ReviewItem,
     RunReport,
+    SubjectivePreview,
+    SubjectiveQuestionAssignment,
+    SubmissionResult,
 )
 from yt_hw.application.usecases.propose import ProposeService
 from yt_hw.application.usecases.review import ReviewService
@@ -62,9 +65,9 @@ from yt_hw.interfaces.cli.support import execute as _execute
 app = typer.Typer(
     name="yt-hw",
     help=(
-        "雨课堂客观作业自动答题：本地单用户、可审计、默认逐题自动提交，"
-        "但在最后机会/低置信/未知状态前必须停下。"
-        "另有独立的自由模式 `yt-hw free`"
+        "雨课堂客观题自动答题 + 主观题人工确认后单次提交：本地单用户、可审计、"
+        "默认逐题自动提交客观题，但在最后机会/低置信/未知状态前必须停下；"
+        "主观题不提供自动模式，必须预览并人工确认。另有独立的自由模式 `yt-hw free`"
         "（可见浏览器 + 通用页面原语，没有策略闸门与自动对账）。"
     ),
     no_args_is_help=True,
@@ -80,6 +83,11 @@ library_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(library_app, name="library")
+subjective_app = typer.Typer(
+    help="主观题受控提交：读题、预览、人工确认、上传附件、单次提交（无 auto）",
+    no_args_is_help=True,
+)
+app.add_typer(subjective_app, name="subjective")
 app.add_typer(free_app, name="free")
 
 
@@ -99,7 +107,7 @@ def _root(
         help="显示版本并退出",
     ),
 ) -> None:
-    """雨课堂客观作业自动答题。"""
+    """雨课堂客观题自动答题与主观题受控提交。"""
     _ = version
 
 
@@ -161,6 +169,20 @@ def _render_plan(report: PlanReport) -> None:
 
 
 def _render_proposal(proposal: AnswerProposal) -> None:
+    if proposal.kind == "subjective":
+        data = proposal.subjective
+        if data is None:
+            typer.echo(f"- {proposal.id}｜题 {proposal.problem_id}｜主观题｜缺少答案数据")
+            return
+        typer.echo(
+            f"- {proposal.id}｜题 {proposal.problem_id}｜{proposal.status.value}｜主观题｜"
+            f"答案哈希 {data.answer_hash[:16]}…｜附件 {len(data.attachments)} 个"
+        )
+        if data.preview_path:
+            typer.echo(f"  预览：{data.preview_path}")
+        if proposal.explanation:
+            typer.echo(f"  说明：{proposal.explanation[:300]}")
+        return
     answers = " / ".join(proposal.answers or []) or "（无答案）"
     confidence = "n/a" if proposal.confidence is None else f"{proposal.confidence:.2f}"
     typer.echo(
@@ -190,9 +212,12 @@ def _render_review_item(item: ReviewItem) -> None:
         typer.echo(f"\n{title}｜{proposal.problem_id}")
     _render_proposal(proposal)
     if item.snapshot is not None:
-        typer.echo(
-            f"  当前状态：{item.snapshot.derive_status().value}｜剩余机会 {item.snapshot.remaining}"
+        state = (
+            item.snapshot.derive_subjective_status()
+            if proposal.kind == "subjective"
+            else item.snapshot.derive_status()
         )
+        typer.echo(f"  当前状态：{state.value}｜剩余机会 {item.snapshot.remaining}")
     if item.approved:
         typer.echo("  已确认：是")
     if item.decision is not None:
@@ -239,6 +264,61 @@ def _render_questions(assignments: Sequence[QuestionAssignment]) -> None:
     )
 
 
+def _render_subjective_questions(assignments: Sequence[SubjectiveQuestionAssignment]) -> None:
+    if not assignments:
+        typer.echo("没有待作答的主观题。")
+        return
+    for assignment in assignments:
+        typer.echo(
+            f"\n{assignment.title}｜leaf={assignment.leaf_id}｜待答 {len(assignment.questions)} 题"
+        )
+        if assignment.deadline is not None:
+            typer.echo(f"截止时间：{assignment.deadline.isoformat()}")
+        for question in assignment.questions:
+            allow = "、".join(question.allow_results) or "未返回"
+            remaining = "未知" if question.remaining is None else str(question.remaining)
+            typer.echo(
+                f"\n第 {question.index} 题｜{question.type_text}｜{question.problem_id}｜"
+                f"剩余 {remaining} 次｜允许 {allow}"
+            )
+            typer.echo("  " + question.stem.replace("\n", " ")[:800])
+            for link in question.links:
+                typer.echo(f"  链接：{link.text}｜{link.url}")
+            for image in question.images:
+                typer.echo(f"  图片：{image.local_path}")
+    typer.echo(
+        "\n待答主观题读取完成，未生成提案、未提交。"
+        "让 Agent 使用 `yt-hw subjective propose --solver agent --answers <答案单.json>` "
+        "生成可审阅提案；后续 `subjective approve` / `subjective submit` 由用户亲自执行。"
+    )
+
+
+def _render_subjective_preview(preview: SubjectivePreview) -> None:
+    remaining = "未知" if preview.remaining is None else str(preview.remaining)
+    typer.echo(
+        f"{preview.title}｜第 {preview.index} 题｜{preview.type_text}｜"
+        f"{preview.problem_id}｜状态 {preview.state.value}｜剩余 {remaining}"
+    )
+    typer.echo("允许方式：" + ("、".join(preview.allow_results) or "未返回"))
+    typer.echo("题干：" + preview.stem.replace("\n", " ")[:800])
+    if preview.links:
+        for link in preview.links:
+            typer.echo(f"题干链接：{link.text}｜{link.url}")
+    typer.echo(
+        f"答案正文：{len(preview.content_html)} 字符｜附件 {len(preview.attachments)} 个"
+        f"｜合计 {preview.attachment_total_bytes} 字节"
+    )
+    for attachment in preview.attachments:
+        typer.echo(
+            f"  附件：{attachment.file_name}｜{attachment.size} 字节｜SHA-256 {attachment.sha256}"
+        )
+    typer.echo(f"答案哈希：{preview.answer_hash}")
+    for warning in preview.warnings:
+        typer.echo("注意：" + warning)
+    typer.echo(f"预览文件：{preview.preview_path}")
+    typer.echo("仅本地预览；未生成提案、未上传附件、未提交。")
+
+
 def _outcome_label(value: OutcomeClassification | None) -> str:
     if value is None:
         return "未提交"
@@ -246,11 +326,23 @@ def _outcome_label(value: OutcomeClassification | None) -> str:
         OutcomeClassification.CORRECT: "已答对",
         OutcomeClassification.PARTIAL_REMAINING: "部分正确，还有机会",
         OutcomeClassification.WRONG_REMAINING: "判错，还有机会",
+        OutcomeClassification.SUBMITTED: "已提交，待批改",
+        OutcomeClassification.GRADED: "已批改",
         OutcomeClassification.EXHAUSTED: "次数耗尽，未全对",
         OutcomeClassification.NOT_APPLIED: "平台未接受（次数未变）",
         OutcomeClassification.UNKNOWN: "结果未知",
     }
     return labels[value]
+
+
+def _render_submission_result(result: SubmissionResult) -> None:
+    typer.echo(result.message or f"提交状态：{result.disposition}")
+    if result.outcome is not None:
+        typer.echo("结果：" + _outcome_label(result.outcome.classification))
+    if result.attempt is not None:
+        http_status = result.attempt.http_status
+        suffix = f"｜HTTP {http_status}" if http_status is not None else ""
+        typer.echo(f"attempt：{result.attempt.id}{suffix}")
 
 
 def _render_run_report(report: RunReport) -> None:
@@ -491,6 +583,170 @@ def questions(
         else:
             _render_questions(assignments)
         return 0
+
+    _execute(json_mode, action)
+
+
+@subjective_app.command("questions")
+def subjective_questions(
+    leaf: list[str] | None = typer.Option(None, "--leaf", help="只处理指定 leaf id，可重复"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """只读列出当前待答主观题、允许方式与题干链接（不生成提案、不提交）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            course = ctx.course_service().get_selected_course()
+            assignments = ctx.subjective_questions_service().pending(course, leaf)
+        if json_mode:
+            _echo_json(assignments)
+        else:
+            _render_subjective_questions(assignments)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@subjective_app.command("preview")
+def subjective_preview(
+    answers: Path = typer.Option(..., "--answers", help="主观题答案单 JSON 路径"),
+    leaf: str | None = typer.Option(None, "--leaf", help="限定题目所在的 leaf id"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """校验本地答案单并生成本地 HTML 预览（不联网、不生成提案、不提交）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            preview = ctx.subjective_preview_service().preview(answers, leaf_id=leaf)
+        if json_mode:
+            _echo_json(preview)
+        else:
+            _render_subjective_preview(preview)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@subjective_app.command("propose")
+def subjective_propose(
+    answers: Path = typer.Option(..., "--answers", help="主观题答案单 JSON 路径"),
+    solver: str = typer.Option("agent", "--solver", help="agent 或 manual"),
+    leaf: str | None = typer.Option(None, "--leaf", help="限定题目所在的 leaf id"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """校验答案单并把附件固化到本地 blob，生成待确认的主观题提案（不上传、不提交）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            proposal = ctx.subjective_propose_service().propose(
+                answers,
+                leaf_id=leaf,
+                solver_kind=solver,
+            )
+        if json_mode:
+            _echo_json(proposal)
+        else:
+            _render_proposal(proposal)
+            typer.echo(
+                "\n已生成主观题提案；请先打开预览核对，再运行 "
+                f"`yt-hw subjective approve {proposal.id}`。"
+                "确认只记录哈希，不会自动提交。"
+            )
+        return 0
+
+    _execute(json_mode, action)
+
+
+@subjective_app.command("list")
+def subjective_list(
+    limit: int = typer.Option(30, "--limit", min=1, max=500, help="最近提案条数"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """查看最近的主观题提案、预览路径和答案哈希（不联网）。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            all_items = ctx.store.list_proposals(limit=limit)
+            items = [item for item in all_items if item.kind == "subjective"]
+        if json_mode:
+            _echo_json(items)
+        elif not items:
+            typer.echo("没有主观题提案。")
+        else:
+            for item in items:
+                _render_proposal(item)
+        return 0
+
+    _execute(json_mode, action)
+
+
+@subjective_app.command("approve")
+def subjective_approve(
+    proposal_id: str = typer.Argument(..., help="主观题提案 ID"),
+) -> None:
+    """在终端显示摘要并要求人工确认；只记录精确答案哈希，不提交。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            proposal = ctx.store.get_proposal(proposal_id)
+            if proposal is None:
+                raise ConfigError(f"找不到提案 {proposal_id}")
+            if proposal.kind != "subjective":
+                raise ConfigError("该提案不是主观题提案")
+            data = proposal.subjective
+            if data is None:
+                raise ConfigError("主观题提案缺少答案数据")
+            typer.echo(f"提案：{proposal.id}")
+            typer.echo(f"题目：{proposal.problem_id}")
+            typer.echo(f"答案哈希：{data.answer_hash}")
+            typer.echo(f"正文 {len(data.content_html)} 字符；附件 {len(data.attachments)} 个")
+            for attachment in data.attachments:
+                typer.echo(
+                    f"  - {attachment.file_name}｜{attachment.size} 字节｜"
+                    f"SHA-256 {attachment.sha256}"
+                )
+            if data.preview_path:
+                typer.echo(f"预览：{data.preview_path}")
+            typer.echo("请先打开预览核对正文、附件和剩余次数。确认只记录哈希，不会立即提交。")
+            if not typer.confirm("确认记录这份主观题答案？", default=False):
+                typer.echo("已取消；未记录确认。")
+                return 2
+            confirmation = ctx.subjective_review_service().approve(proposal_id)
+        typer.echo(f"已记录确认：{confirmation.id}")
+        typer.echo(f"下一步：yt-hw subjective submit {proposal_id}")
+        return 0
+
+    _execute(False, action)
+
+
+@subjective_app.command("submit")
+def subjective_submit(
+    proposal_id: str = typer.Argument(..., help="已确认的主观题提案 ID"),
+    leaf: str | None = typer.Option(None, "--leaf", help="限定题目所在的 leaf id"),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """上传已确认附件并只提交一次；任何超时/5xx 都进入 unknown 且不重发。"""
+
+    def action() -> int:
+        with build_context(load_config()) as ctx:
+            proposal = ctx.store.get_proposal(proposal_id)
+            if proposal is None:
+                raise ConfigError(f"找不到提案 {proposal_id}")
+            problem = ctx.store.get_problem(proposal.problem_id)
+            if problem is None:
+                raise ConfigError("本机缺少该题的题目快照，请先运行 subjective questions")
+            leaf_id = leaf or problem.ref.leaf_id
+            course = ctx.course_service().get_selected_course()
+            result = ctx.subjective_submit_service().submit(course, leaf_id, proposal_id)
+        if json_mode:
+            _echo_json(result)
+        else:
+            _render_submission_result(result)
+        if result.disposition == "settled":
+            return 0
+        if result.disposition == "unknown":
+            return 3
+        return 2
 
     _execute(json_mode, action)
 

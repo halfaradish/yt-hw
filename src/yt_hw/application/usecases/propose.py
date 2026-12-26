@@ -152,6 +152,22 @@ def build_review_item(
     snapshot = store.latest_snapshot(proposal.problem_id)
     decision = None
     approved = False
+    if proposal.kind == "subjective":
+        if proposal.subjective is not None:
+            approved = (
+                store.find_confirmation(
+                    proposal.problem_id,
+                    proposal.subjective.answer_hash,
+                )
+                is not None
+            )
+        return ReviewItem(
+            proposal=proposal,
+            problem=problem,
+            snapshot=snapshot,
+            decision=None,
+            approved=approved,
+        )
     if problem is not None and snapshot is not None:
         digest = None
         if proposal.answers is not None:

@@ -10,6 +10,7 @@ from yt_hw.domain.model.common import DomainModel
 from yt_hw.domain.model.enums import PolicyReason, ProposalStatus
 from yt_hw.domain.model.problem import Problem
 from yt_hw.domain.model.snapshot import BlankFeedback
+from yt_hw.domain.model.subjective import SubjectiveProposalData
 
 
 class SolverInfo(DomainModel):
@@ -40,6 +41,8 @@ class AnswerProposal(DomainModel):
     snapshot_id: str
     status: ProposalStatus
     answers: list[str] | None
+    kind: str = "objective"
+    subjective: SubjectiveProposalData | None = None
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     explanation: str = ""
     failure_reason: str | None = None

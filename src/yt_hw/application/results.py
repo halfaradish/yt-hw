@@ -12,6 +12,7 @@ from yt_hw.domain.model.common import DomainModel
 from yt_hw.domain.model.course import CourseSummary
 from yt_hw.domain.model.enums import (
     OutcomeClassification,
+    ProblemStateStatus,
     ProposalStatus,
     QuestionType,
     RunMode,
@@ -32,7 +33,7 @@ from yt_hw.domain.model.library import (
     LibraryRecallAttempt,
 )
 from yt_hw.domain.model.outcome import Outcome, OutcomeRow
-from yt_hw.domain.model.problem import Blank, Option, Problem
+from yt_hw.domain.model.problem import Blank, Option, Problem, QuestionLink
 from yt_hw.domain.model.proposal import AnswerProposal, PolicyDecision
 from yt_hw.domain.model.snapshot import ProblemSnapshot
 
@@ -174,6 +175,71 @@ class QuestionAssignment(DomainModel):
     title: str
     deadline: datetime | None = None
     questions: tuple[QuestionView, ...] = ()
+
+
+class SubjectiveQuestionView(DomainModel):
+    """Read-only subjective question for an agent to draft a local answer."""
+
+    problem_id: str
+    index: int = Field(ge=1)
+    type: QuestionType
+    type_text: str
+    score: float
+    stem: str
+    allow_results: tuple[str, ...] = ()
+    links: tuple[QuestionLink, ...] = ()
+    images: tuple[QuestionImage, ...] = ()
+    fingerprint: str
+    remaining: int | None = None
+    state: ProblemStateStatus
+
+
+class SubjectiveQuestionAssignment(DomainModel):
+    """One assignment with at least one open subjective question."""
+
+    leaf_id: str
+    title: str
+    deadline: datetime | None = None
+    questions: tuple[SubjectiveQuestionView, ...] = ()
+
+
+class SubjectiveAttachmentPreview(DomainModel):
+    """Metadata for one local file before any upload or submission."""
+
+    file_name: str
+    media_type: str
+    size: int = Field(ge=0)
+    sha256: str
+    source_path: str
+
+
+class SubjectivePreview(DomainModel):
+    """Validated local preview; it creates no proposal and sends no request."""
+
+    problem_id: str
+    snapshot_id: str
+    leaf_id: str
+    title: str
+    index: int = Field(ge=1)
+    type: QuestionType
+    type_text: str
+    score: float
+    stem: str
+    allow_results: tuple[str, ...] = ()
+    links: tuple[QuestionLink, ...] = ()
+    images: tuple[QuestionImage, ...] = ()
+    fingerprint: str
+    remaining: int | None = None
+    state: ProblemStateStatus
+    deadline: datetime | None = None
+    content_html: str
+    attachments: tuple[SubjectiveAttachmentPreview, ...] = ()
+    attachment_total_bytes: int = 0
+    answer_hash: str
+    explanation: str = ""
+    warnings: tuple[str, ...] = ()
+    preview_path: str
+    generated_at: datetime
 
 
 class LibraryIssue(DomainModel):

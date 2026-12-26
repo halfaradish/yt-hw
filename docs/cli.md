@@ -46,7 +46,7 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 
 ## 命令一览
 
-每个命令都支持 `--json`：成功时 stdout 是一个纯 JSON 值；失败时为
+除交互式 `subjective approve` 外，每个命令都支持 `--json`：成功时 stdout 是一个纯 JSON 值；失败时为
 `{"ok": false, "error": {"type": "...", "message": "..."}}`。
 
 | 命令 | 作用 |
@@ -58,6 +58,12 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 | `yt-hw plan [--leaf ID ...]` | 只读列出待办作业的题型、每道题状态与剩余次数。 |
 | `yt-hw ingest [--leaf ID ...]` | 下载并解码全客观题作业，写入本机快照（只读网络）。 |
 | `yt-hw questions [--leaf ID ...]` | GET 刷新并输出当前待答的全客观题；不建提案、不提交。 |
+| `yt-hw subjective questions [--leaf ID ...]` | GET 刷新并输出当前待答主观题、允许的作答方式、题干链接与本地图片；不建提案、不提交。 |
+| `yt-hw subjective preview --answers FILE [--leaf ID]` | 校验本地主观题答案单并生成 HTML 预览；不联网、不建提案、不上传、不提交。 |
+| `yt-hw subjective propose --solver agent\|manual --answers FILE [--leaf ID]` | 校验答案单、把附件固化到 blob、生成主观题提案和预览；不上传、不提交。 |
+| `yt-hw subjective list [--limit N]` | 离线列出最近的主观题提案。 |
+| `yt-hw subjective approve <proposal_id>` | **用户交互式操作**：显示摘要并要求确认；只记录精确答案哈希，不提交；不支持 `--json`。 |
+| `yt-hw subjective submit <proposal_id> [--leaf ID]` | 校验确认、上传已确认附件、一次 POST 并用 GET 对账；未决返回退出码 3。 |
 | `yt-hw propose [--solver ...] [--answers FILE]` | 为待答题目生成提案，只写本机，不提交。 |
 | `yt-hw run [--mode ...] [--solver ...] [--answers FILE] [--leaf ID ...]` | 计划 → 解题 → 策略闸门 → 提交 → 复核。默认 `auto` 会逐题自动提交；`--mode` 还可取 `dry-run`、`review`。 |
 | `yt-hw review list [--limit N]` | 查看最近提案、当前状态与自动决策（默认 30，最多 500；不联网）。 |
@@ -73,12 +79,42 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 提交闸门；完整命令、JSON 契约与边界见 [free-mode.md](free-mode.md) 与
 [CLI 契约](../skills/yt-hw-free/references/cli-contract.md)。
 
-`--leaf` 在 `plan`、`ingest`、`questions`、`propose`、`run` 上可重复指定。
+`--leaf` 在 `plan`、`ingest`、`questions`、`propose`、`run` 上可重复指定；主观题的
+`questions`、`preview`、`propose`、`submit` 也接受单个 `--leaf` 限定。
 
-`--solver` 可取 `auto`（默认）、`llm`、`manual`、`agent`。`manual` 和 `agent` 必须同时提供
+客观题 `run` 的 `--solver` 可取 `auto`（默认）、`llm`、`manual`、`agent`。`manual` 和 `agent` 必须同时提供
 `--answers`；`auto` 带 `--answers` 时按 `manual` 处理，否则使用 LLM；`llm` 不接受
 `--answers`。使用 LLM（或没有 `--answers` 的 `auto`）需要设置
 `YT_HW_LLM_API_KEY`、`YT_HW_LLM_BASE_URL`、`YT_HW_LLM_MODEL`。
+
+## 主观题：预览、确认与单次提交
+
+主观题采用“Agent 起草 → 用户预览并确认 → CLI 单次提交”。没有 `auto` 模式，不会进入 `run`；
+上传和 POST 只会在用户执行 `subjective approve` 后发生。完整契约见 [主观题](subjective.md)。
+
+```powershell
+yt-hw subjective questions --json
+yt-hw subjective questions --leaf <leaf_id> --json
+yt-hw subjective preview --answers .\subjective-answers.json --json
+yt-hw subjective propose --solver agent --answers .\subjective-answers.json
+yt-hw subjective list
+yt-hw subjective approve <proposal_id>   # 仅用户执行；只记录确认
+yt-hw subjective submit <proposal_id>    # 单次提交并用 GET 对账
+```
+
+答案单是本地 JSON，至少包含 `problem_id`、`fingerprint`，以及 `content_text`、`content_html` 或
+`attachments` 中的答案内容。`propose` 会把正文和附件哈希写入
+`%LOCALAPPDATA%\yt-hw\previews\subjective-<problem_id>-<hash>.html`（或 `YT_HW_HOME` 对应目录），
+并在 stdout 返回 `preview_path`；`preview --answers` 仍可用于纯本地试预览。预览不执行脚本、
+不加载远程资源；正文只保留有限的安全 HTML 标签。
+
+`propose` 把附件复制到本机 content-addressed blob，提案的 `answer_hash` 绑定题目、最终正文和
+附件顺序；之后修改原文件不会改变已确认内容。`approve` 是交互式命令：显示摘要后询问，只有确认
+才写入 `Confirmation`。`submit` 重新 GET 校验状态和确认，再上传附件（如有）并只 POST 一次；
+超时/5xx 会记为 `unknown` 并不再自动重发。`yt-hw sync` 负责只读对账，`report` 可回看结果。
+
+主观题提交的结果状态为 `submitted`、`graded`、`not_applied` 或 `unknown`；`is_right` 不作为
+主观题成绩判断。当前不支持 `pic` 图片作答。请**不要**把主观题答案单传给客观题 `run`。
 
 ## 运行模式与提交闸门
 

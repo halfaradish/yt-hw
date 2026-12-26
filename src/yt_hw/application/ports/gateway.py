@@ -8,6 +8,7 @@ from typing import Protocol
 
 from yt_hw.domain.model.course import AssignmentPlan, CourseSummary, TodoItem
 from yt_hw.domain.model.problem import ExerciseBundle, ExerciseStateBundle, Problem
+from yt_hw.domain.model.subjective import SubjectiveAttachment, UploadedAttachment
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,5 +76,27 @@ class YuketangGateway(Protocol):
         ``SubmissionNotSent`` (proven pre-send failure) or
         ``SubmissionUncertain`` (timeout/5xx; outcome ambiguous).
         """
+
+        ...
+
+    def upload_subjective_attachments(
+        self,
+        course: CourseSummary,
+        exercise_id: str,
+        problem_id: str,
+        attachments: Sequence[SubjectiveAttachment],
+    ) -> tuple[UploadedAttachment, ...]:
+        """Upload content-addressed local attachments and return the exact filelist."""
+
+        ...
+
+    def submit_subjective(
+        self,
+        course: CourseSummary,
+        problem: Problem,
+        content_html: str,
+        attachments: Sequence[UploadedAttachment],
+    ) -> SubmitReceipt:
+        """POST one subjective answer exactly once; never retry."""
 
         ...

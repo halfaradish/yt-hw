@@ -35,6 +35,15 @@ from yt_hw.application.usecases.reconcile import ReconcileService
 from yt_hw.application.usecases.report import ReportService
 from yt_hw.application.usecases.review import ReviewService
 from yt_hw.application.usecases.run import RunService
+from yt_hw.application.usecases.subjective import (
+    SubjectivePreviewService,
+    SubjectiveQuestionsService,
+)
+from yt_hw.application.usecases.subjective_workflow import (
+    SubjectiveProposeService,
+    SubjectiveReviewService,
+    SubjectiveSubmitService,
+)
 from yt_hw.config import AppConfig, load_config
 from yt_hw.domain.errors import (
     ConfigError,
@@ -187,6 +196,41 @@ class AppContext:
             self.store,
             self.blob_store,
             self.clock,
+        )
+
+    def subjective_questions_service(self) -> SubjectiveQuestionsService:
+        return SubjectiveQuestionsService(
+            self.open_gateway(),
+            self.store,
+            self.blob_store,
+            self.clock,
+        )
+
+    def subjective_preview_service(self) -> SubjectivePreviewService:
+        return SubjectivePreviewService(
+            self.store,
+            self.blob_store,
+            self.clock,
+            self.config.paths.previews_dir,
+        )
+
+    def subjective_propose_service(self) -> SubjectiveProposeService:
+        return SubjectiveProposeService(
+            self.store,
+            self.subjective_preview_service(),
+            self.clock,
+        )
+
+    def subjective_review_service(self) -> SubjectiveReviewService:
+        return SubjectiveReviewService(self.store, self.blob_store, self.clock)
+
+    def subjective_submit_service(self) -> SubjectiveSubmitService:
+        return SubjectiveSubmitService(
+            self.open_gateway(),
+            self.store,
+            self.blob_store,
+            self.clock,
+            self.sleeper,
         )
 
     def review_service(self) -> ReviewService:

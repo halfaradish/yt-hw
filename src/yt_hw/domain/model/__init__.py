@@ -28,6 +28,7 @@ from yt_hw.domain.model.problem import (
     Option,
     Problem,
     ProblemRef,
+    QuestionLink,
 )
 from yt_hw.domain.model.proposal import (
     AnswerProposal,
@@ -38,7 +39,19 @@ from yt_hw.domain.model.proposal import (
     SolveRequest,
     SolverInfo,
 )
-from yt_hw.domain.model.snapshot import BlankFeedback, ProblemSnapshot
+from yt_hw.domain.model.snapshot import (
+    BlankFeedback,
+    ProblemSnapshot,
+    SubjectiveAnswerSnapshot,
+    SubjectiveFileSnapshot,
+)
+from yt_hw.domain.model.subjective import (
+    SubjectiveAnswerSheet,
+    SubjectiveAttachment,
+    SubjectiveAttachmentInput,
+    SubjectiveProposalData,
+    UploadedAttachment,
+)
 
 __all__ = [
     "AnswerProposal",
@@ -69,10 +82,18 @@ __all__ = [
     "ProblemStateStatus",
     "ProposalDraft",
     "ProposalStatus",
+    "QuestionLink",
     "QuestionType",
     "RunMode",
     "SolveRequest",
     "SolverInfo",
+    "SubjectiveAnswerSheet",
+    "SubjectiveAnswerSnapshot",
+    "SubjectiveAttachment",
+    "SubjectiveAttachmentInput",
+    "SubjectiveFileSnapshot",
+    "SubjectiveProposalData",
     "TodoItem",
+    "UploadedAttachment",
     "utc_now",
 ]

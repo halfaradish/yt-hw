@@ -1,8 +1,9 @@
-# yt-hw skill 调用契约（Phase 0）
+# yt-hw skill 调用契约
 
 本文件是 `SKILL.md` 的机器可读细节参考。命令默认输出中文人类文本；**Agent 必须加
 `--json` 并解析 JSON**。成功时 stdout 是单个 JSON 值；配置/文件错误时为
 `{"ok": false, "error": {"type": "...", "message": "..."}}`。
+例外是用户交互式的 `subjective approve`：它故意不支持 `--json`，且 Agent 不得调用。
 
 ## 0. 命令入口与随包 skill
 
@@ -189,5 +190,69 @@ yt-hw questions --json [--leaf <leaf-id> ...]
 
 - `login` / `use`：登录与选课由用户本人处理；
 - `review edit` / `review approve`：人工闸门，必须由用户亲自执行；
+- `subjective approve` / `subjective submit`：主观题确认与提交必须由用户亲自执行；
 - 不要假设存在 `agent next` / `agent list` / `agent submit`；
 - 任何直接访问 SQLite、Chrome profile、Cookie 或平台 HTTP 接口的操作。
+
+## 5. 主观题命令（Agent 只到 propose）
+
+### 5.1 `yt-hw subjective questions --json [--leaf <leaf-id>]`
+
+- GET 刷新待办与题目，只返回 `state=open` 的主观题；数组元素含 `leaf_id`、`title`、
+  `deadline`、`questions`。
+- question 字段：`problem_id`、`index`、`type`、`type_text`、`score`、`stem`、
+  `allow_results`（如 `["text","pic","file"]`）、`links`（`url`/`text`/`title`）、
+  `images`（本地 blob 路径）、`fingerprint`、`remaining`、`state`。
+- 不建提案、不提交。网络/登录错误按 CLI 错误 JSON 处理。
+
+### 5.2 主观题答案单与 `preview` / `propose`
+
+答案单是单个对象，不是客观题严格答案单：
+
+```json
+{
+  "problem_id": "从 subjective questions --json 原样复制",
+  "fingerprint": "从 subjective questions --json 原样复制",
+  "content_text": "可选正文；与 content_html 二选一",
+  "attachments": [{"path": "附件本地路径，相对路径相对于答案单目录"}],
+  "explanation": "可选审计说明"
+}
+```
+
+- 至少提供正文或一个附件；`content_text` 与 `content_html` 互斥；最多 10 个附件、
+  总大小 1GB；空文件/目录拒绝；只能使用 `allow_results` 允许的 `text`/`file` 方式。
+- `yt-hw subjective preview --answers <file> [--leaf id] --json` 纯本地校验并生成 HTML，
+  返回 `preview_path`、`answer_hash`、`attachments` 等；不建提案、不复制 blob、不上传。
+- `yt-hw subjective propose --solver agent|manual --answers <file> [--leaf id] --json`
+  在同样的校验之上复制附件到不可变 blob，写入 `AnswerProposal`，返回 `AnswerProposal`
+  JSON，其中 `kind="subjective"`、`answers=null`、`status="ready"`、`subjective` 含
+  `content_html`、`attachments`、`answer_hash`、`fingerprint`、`preview_path`；
+  不联网写平台、不上传、不提交。`--solver` 只允许 `agent` 或 `manual`（默认 `agent`）。
+- 若题目指纹变化、状态不是 `open` 或没有剩余机会，`propose` 返回错误 JSON，不落提案。
+
+### 5.3 `yt-hw subjective approve <proposal_id>`（仅用户）
+
+- 交互式显示摘要并要求确认；不支持 `--json`。用户取消退出码 2，不写入确认。
+- 用户确认后才写入 `Confirmation(problem_id, answers_hash)`，其中 `answers_hash` 就是
+  主观题的 `answer_hash`；只记录确认，不上传、不 POST。
+- 当前题目指纹/状态、预览文件或附件 blob 校验失败时拒绝。**Agent 不得调用。**
+
+### 5.4 `yt-hw subjective submit <proposal_id> [--leaf id] --json`（仅用户）
+
+- 需要完全匹配的 `Confirmation`、当前 `open` 状态和剩余机会；否则返回 `held`/`denied`
+  （`disposition`），退出码 2，不发送 POST。
+- 有附件时先 GET 上传凭据、解密短期 STS、上传已确认 blob 到 OSS，并构造 `filelist`
+  （`fileName`/`fileUrl`/`fileType`/`fileSize`/`_fileSize`）；上传失败或上传后状态变化
+  时不会提交。上传发生在用户确认之后。
+- 先写 `AttemptRecord(prepared)`，再 POST `problem_apply` 一次。`disposition` 取值：
+  `settled`（退出码 0；`outcome.classification` 可能为 `submitted` / `graded` /
+  `not_applied`）、`unknown`（退出码 3；可能有 `outcome=null`）、`held` / `denied`
+  （退出码 2，未发送或未通过闸门）。
+- POST 超时/5xx/429 均不自动重试；429 和明确 4xx 记录为 `not_applied`，2xx 后最多 GET
+  对账三次。`unknown` 先只读运行 `yt-hw sync --json`，仍未决就交用户，不要重发。
+- `is_right` 不用于主观题成绩；有 `status=4` 或已给非负分且已有提交时判为 `graded`。
+- `yt-hw subjective list [--json] [--limit N]` 可离线查看最近的主观题提案；
+  `yt-hw report --json` 可查看含主观题结果的账本。
+
+Agent 只允许调用 5.1、5.2 以及只读的 `subjective list` / `report` / `sync`；
+**不得调用 5.3/5.4，也不得绕过交互提示伪造确认。**

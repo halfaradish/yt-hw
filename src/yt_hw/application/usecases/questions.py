@@ -10,11 +10,10 @@ from yt_hw.application.ports.gateway import YuketangGateway
 from yt_hw.application.ports.store import StateStore
 from yt_hw.application.results import (
     QuestionAssignment,
-    QuestionImage,
     QuestionView,
 )
 from yt_hw.application.usecases.ingest import IngestService
-from yt_hw.domain.errors import StorageError
+from yt_hw.application.usecases.question_views import local_question_images
 from yt_hw.domain.model.course import CourseSummary
 from yt_hw.domain.model.enums import ProblemStateStatus
 from yt_hw.domain.model.problem import Problem
@@ -81,22 +80,6 @@ def _question_view(
     remaining = snapshot.remaining
     if remaining is None or remaining <= 0:
         return None
-    images: list[QuestionImage] = []
-    for image in problem.images:
-        try:
-            local_path = blobs.path(image.sha256).resolve()
-        except KeyError as exc:
-            raise StorageError(
-                f"缺少题目图片 blob {image.sha256[:12]}…，请重新 ingest 该作业"
-            ) from exc
-        images.append(
-            QuestionImage(
-                sha256=image.sha256,
-                media_type=image.media_type,
-                alt=image.alt,
-                local_path=str(local_path),
-            )
-        )
     return QuestionView(
         problem_id=problem.problem_id,
         index=problem.ref.index,
@@ -106,7 +89,7 @@ def _question_view(
         stem=problem.stem,
         options=problem.options,
         blanks=problem.blanks,
-        images=tuple(images),
+        images=local_question_images(problem, blobs),
         fingerprint=problem.fingerprint,
         remaining=remaining,
     )

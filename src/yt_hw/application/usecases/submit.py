@@ -73,6 +73,8 @@ class SubmitAttemptService:
         proposal = self._store.get_proposal(proposal_id)
         if proposal is None:
             raise ConfigError(f"找不到提案 {proposal_id}")
+        if proposal.kind != "objective":
+            raise ConfigError("主观题提案请使用 yt-hw subjective submit")
         if self._store.list_unsettled_attempts():
             raise StateUnknown("存在未复核的提交记录；请先运行 yt-hw sync，本轮不发送新的提交")
 

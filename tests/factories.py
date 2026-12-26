@@ -16,9 +16,14 @@ from yt_hw.domain.model.problem import (
     Option,
     Problem,
     ProblemRef,
+    QuestionLink,
 )
 from yt_hw.domain.model.proposal import AnswerProposal, SolverInfo
-from yt_hw.domain.model.snapshot import BlankFeedback, ProblemSnapshot
+from yt_hw.domain.model.snapshot import (
+    BlankFeedback,
+    ProblemSnapshot,
+    SubjectiveAnswerSnapshot,
+)
 from yt_hw.domain.rules.fingerprint import problem_fingerprint
 
 T0 = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -35,6 +40,8 @@ def make_problem(
     options: list[Option] | None = None,
     blanks: list[Blank] | None = None,
     score: float = 2.0,
+    allow_results: tuple[str, ...] = (),
+    links: tuple[QuestionLink, ...] = (),
 ) -> Problem:
     if options is None:
         if qtype is QuestionType.SINGLE:
@@ -69,7 +76,16 @@ def make_problem(
         stem=stem,
         options=tuple(options),
         blanks=tuple(blanks),
-        fingerprint=problem_fingerprint(qtype, stem, tuple(options), tuple(blanks)),
+        allow_results=allow_results,
+        links=links,
+        fingerprint=problem_fingerprint(
+            qtype,
+            stem,
+            tuple(options),
+            tuple(blanks),
+            allow_results=allow_results,
+            links=links,
+        ),
         decode_version="test-v1",
     )
 
@@ -82,6 +98,9 @@ def make_snapshot(
     my_count: int | None = 0,
     is_right: bool | None = None,
     my_score: float | None = None,
+    status: int | None = None,
+    submit_time: str | None = None,
+    subjective_answer: SubjectiveAnswerSnapshot | None = None,
     per_blank: dict[int, BlankFeedback] | None = None,
     revealed: dict[str, list[str]] | list[str] | None = None,
     raw_hash: str = "raw-hash",
@@ -99,7 +118,11 @@ def make_snapshot(
         my_count=my_count,
         is_right=is_right,
         my_score=my_score,
+        status=status,
+        my_answers=None,
+        subjective_answer=subjective_answer,
         per_blank=per_blank or {},
+        submit_time=submit_time,
         revealed_answers=revealed,
         raw_hash=raw_hash,
     )

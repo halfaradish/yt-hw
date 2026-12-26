@@ -7,6 +7,15 @@ from yt_hw.application.usecases.propose import ProposeService
 from yt_hw.application.usecases.reconcile import ReconcileService
 from yt_hw.application.usecases.review import ReviewService
 from yt_hw.application.usecases.run import RunService
+from yt_hw.application.usecases.subjective import (
+    SubjectivePreviewService,
+    SubjectiveQuestionsService,
+)
+from yt_hw.application.usecases.subjective_workflow import (
+    SubjectiveProposeService,
+    SubjectiveReviewService,
+    SubjectiveSubmitService,
+)
 from yt_hw.application.usecases.submit import SubmitAttemptService
 
 __all__ = [
@@ -17,6 +26,11 @@ __all__ = [
     "ReconcileService",
     "ReviewService",
     "RunService",
+    "SubjectivePreviewService",
+    "SubjectiveProposeService",
+    "SubjectiveQuestionsService",
+    "SubjectiveReviewService",
+    "SubjectiveSubmitService",
     "SubmitAttemptService",
     "eligible_assignments",
 ]

@@ -32,6 +32,8 @@ class ProposalStatus(StrEnum):
 class ProblemStateStatus(StrEnum):
     OPEN = "open"
     CORRECT = "correct"
+    SUBMITTED = "submitted"
+    GRADED = "graded"
     EXHAUSTED = "exhausted"
     UNKNOWN = "unknown"
 
@@ -67,6 +69,8 @@ class OutcomeClassification(StrEnum):
     CORRECT = "correct"
     PARTIAL_REMAINING = "partial_remaining"
     WRONG_REMAINING = "wrong_remaining"
+    SUBMITTED = "submitted"
+    GRADED = "graded"
     EXHAUSTED = "exhausted"
     UNKNOWN = "unknown"
     NOT_APPLIED = "not_applied"

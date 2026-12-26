@@ -429,6 +429,25 @@ def test_reconcile_settles_responded_attempt_from_matching_state() -> None:
         assert store.list_unsettled_attempts() == []
 
 
+def test_reconcile_keeps_unresolved_2xx_without_state_change_as_unknown(
+    store: SqliteStateStore,
+) -> None:
+    gateway = FakeGateway(store)
+    prepare(store, gateway)
+    gateway.on_submit = gateway.default_accept_handler(correct=True, mutate=False)
+    service = SubmitAttemptService(
+        gateway, store, FakeClock(), FakeSleeper(), SETTINGS, state_poll_attempts=1
+    )
+    first = service.submit(COURSE_A, LEAF, "prop-1")
+    assert first.disposition == "unknown"
+
+    report = ReconcileService(gateway, store, FakeClock()).reconcile(COURSE_A)
+    assert report.resolved == ()
+    assert len(report.unresolved) == 1
+    assert report.unresolved[0].classification is OutcomeClassification.UNKNOWN
+    assert len(gateway.submit_calls) == 1
+
+
 def test_policy_rejects_dry_run_without_sending() -> None:
     with SqliteStateStore(":memory:") as store:
         gateway = FakeGateway(store)

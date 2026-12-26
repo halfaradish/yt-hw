@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import html
 import re
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from yt_hw.adapters.font.decoder import OUTLINE_DECODE_VERSION, OutlineFontDecoder
 from yt_hw.domain.errors import FontDecodeError, GatewayError
@@ -28,8 +30,14 @@ from yt_hw.domain.model.problem import (
     Option,
     Problem,
     ProblemRef,
+    QuestionLink,
 )
-from yt_hw.domain.model.snapshot import BlankFeedback, ProblemSnapshot
+from yt_hw.domain.model.snapshot import (
+    BlankFeedback,
+    ProblemSnapshot,
+    SubjectiveAnswerSnapshot,
+    SubjectiveFileSnapshot,
+)
 from yt_hw.domain.rules.fingerprint import problem_fingerprint
 
 _IMG_RE = re.compile(r"<img\b[^>]*\bsrc=[\"']([^\"']+)[\"']", re.IGNORECASE)
@@ -108,6 +116,20 @@ def _resolve_image_url(src: str) -> str:
     return urljoin(_BASE_URL, html.unescape(src.strip()))
 
 
+def _resolve_link_url(href: str) -> str:
+    raw = html.unescape(href.strip())
+    if not raw:
+        return ""
+    try:
+        url = urljoin(_BASE_URL, raw)
+        parsed = urlsplit(url)
+    except ValueError:
+        return ""
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return url
+
+
 def collect_image_urls(raw_exercise: dict[str, Any]) -> list[str]:
     """Return unique image URLs referenced by stems/options, in first-seen order."""
 
@@ -131,6 +153,22 @@ def collect_image_urls(raw_exercise: dict[str, Any]) -> list[str]:
     return urls
 
 
+@dataclass(slots=True)
+class _LinkBuilder:
+    url: str
+    title: str
+    parts: list[str] = dataclass_field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class DecodedHtml:
+    """Readable stem text with resolved image URLs and external links."""
+
+    text: str
+    images: tuple[str, ...]
+    links: tuple[QuestionLink, ...]
+
+
 class _DecodedHtml(HTMLParser):
     """Extract readable text and image URLs from a question HTML fragment."""
 
@@ -141,6 +179,8 @@ class _DecodedHtml(HTMLParser):
         self._encrypted_depth = 0
         self._span_stack: list[bool] = []
         self.images: list[str] = []
+        self.links: list[QuestionLink] = []
+        self._link_stack: list[_LinkBuilder | None] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr = {key: value or "" for key, value in attrs}
@@ -149,6 +189,12 @@ class _DecodedHtml(HTMLParser):
             self._span_stack.append(is_encrypted)
             if is_encrypted:
                 self._encrypted_depth += 1
+        elif tag == "a":
+            url = _resolve_link_url(attr.get("href", ""))
+            if url:
+                self._link_stack.append(_LinkBuilder(url=url, title=attr.get("title", "").strip()))
+            else:
+                self._link_stack.append(None)
         elif tag == "img":
             src = attr.get("src", "").strip()
             if src:
@@ -156,8 +202,10 @@ class _DecodedHtml(HTMLParser):
                 self._parts.append("[图片]")
         elif tag == "br" or tag in _BLOCK_TAGS:
             self._parts.append("\n")
+            self._append_link_text(" ")
         elif tag in {"td", "th"}:
             self._parts.append(" ")
+            self._append_link_text(" ")
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "span":
@@ -165,13 +213,28 @@ class _DecodedHtml(HTMLParser):
                 was_encrypted = self._span_stack.pop()
                 if was_encrypted:
                     self._encrypted_depth = max(0, self._encrypted_depth - 1)
+        elif tag == "a":
+            builder = self._link_stack.pop() if self._link_stack else None
+            if builder is not None:
+                text = re.sub(r"\s+", " ", "".join(builder.parts)).strip()
+                if not text:
+                    text = builder.title or builder.url
+                link = QuestionLink(url=builder.url, text=text, title=builder.title)
+                if link not in self.links:
+                    self.links.append(link)
         elif tag in _BLOCK_TAGS:
             self._parts.append("\n")
+            self._append_link_text(" ")
 
     def handle_data(self, data: str) -> None:
         if self._encrypted_depth > 0:
             data = OutlineFontDecoder.decode_encrypted_text(data, self._mapping)
         self._parts.append(data)
+        self._append_link_text(data)
+
+    def _append_link_text(self, text: str) -> None:
+        if self._link_stack and self._link_stack[-1] is not None:
+            self._link_stack[-1].parts.append(text)
 
     def text(self) -> str:
         raw = "".join(self._parts).replace("\xa0", " ").replace("\u200b", "")
@@ -179,8 +242,8 @@ class _DecodedHtml(HTMLParser):
         return "\n".join(line for line in lines if line).strip()
 
 
-def decode_html(fragment: str, mapping: dict[str, str]) -> tuple[str, list[str]]:
-    """Decode encrypted-font spans only; plain text outside spans is left untouched."""
+def decode_html_details(fragment: str, mapping: dict[str, str]) -> DecodedHtml:
+    """Decode encrypted-font spans and retain bounded stem links."""
 
     parser = _DecodedHtml(mapping)
     try:
@@ -190,7 +253,32 @@ def decode_html(fragment: str, mapping: dict[str, str]) -> tuple[str, list[str]]
         raise
     except Exception as exc:  # HTMLParser can fail on severely malformed fragments.
         raise GatewayError(f"无法解析题目 HTML: {exc}") from exc
-    return parser.text(), parser.images
+    return DecodedHtml(
+        text=parser.text(),
+        images=tuple(parser.images),
+        links=tuple(parser.links),
+    )
+
+
+def decode_html(fragment: str, mapping: dict[str, str]) -> tuple[str, list[str]]:
+    """Decode encrypted-font spans only; plain text outside spans is left untouched."""
+
+    details = decode_html_details(fragment, mapping)
+    return details.text, list(details.images)
+
+
+def _allow_results(content: dict[str, Any]) -> tuple[str, ...]:
+    raw = content.get("AllowResults")
+    if not isinstance(raw, list):
+        return ()
+    values: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        value = item.strip().lower()
+        if value and value not in values:
+            values.append(value)
+    return tuple(values)
 
 
 def parse_course_list(payload: dict[str, Any]) -> list[CourseSummary]:
@@ -404,7 +492,11 @@ def parse_exercise_problems(
         if index is None or problem_id is None:
             continue
         qtype = parse_question_type(content)
-        stem, body_images = decode_html(str(content.get("Body") or ""), mapping)
+        body = decode_html_details(str(content.get("Body") or ""), mapping)
+        stem = body.text
+        body_images = list(body.images)
+        allow_results = _allow_results(content)
+        links = body.links
 
         options: list[Option] = []
         option_images: list[str] = []
@@ -456,7 +548,16 @@ def parse_exercise_problems(
                 options=tuple(options),
                 blanks=tuple(blanks),
                 images=tuple(problem_images),
-                fingerprint=problem_fingerprint(qtype, stem, tuple(options), tuple(blanks)),
+                allow_results=allow_results,
+                links=links,
+                fingerprint=problem_fingerprint(
+                    qtype,
+                    stem,
+                    tuple(options),
+                    tuple(blanks),
+                    allow_results=allow_results,
+                    links=links,
+                ),
                 decode_version=decode_version,
             )
         )
@@ -482,9 +583,11 @@ def parse_problem_snapshot(
     my_count = _opt_int(user.get("my_count"))
     is_right = user.get("is_right") if isinstance(user.get("is_right"), bool) else None
     my_score = _opt_float(user.get("my_score"))
+    status = _opt_int(user.get("status"))
 
     my_answer = user.get("my_answer")
     selected_answers = [str(item) for item in my_answer] if isinstance(my_answer, list) else None
+    subjective_answer = _parse_subjective_answer(my_answer)
 
     per_blank: dict[int, BlankFeedback] = {}
     raw_my_answers = user.get("my_answers")
@@ -536,11 +639,55 @@ def parse_problem_snapshot(
         my_count=my_count,
         is_right=is_right,
         my_score=my_score,
+        status=status,
         my_answers=selected_answers,
+        subjective_answer=subjective_answer,
         per_blank=per_blank,
         revealed_answers=revealed,
         submit_time=str(submit_time) if submit_time is not None else None,
         raw_hash=raw_hash,
+    )
+
+
+def _parse_subjective_answer(raw: object) -> SubjectiveAnswerSnapshot | None:
+    if not isinstance(raw, dict):
+        return None
+    content = raw.get("content")
+    content_text = str(content) if content is not None else ""
+    raw_subject = _as_dict(raw.get("oSubject"))
+    raw_attachments = _as_dict(raw_subject.get("attachments"))
+    raw_filelist = raw_attachments.get("filelist")
+    files: list[SubjectiveFileSnapshot] = []
+    if isinstance(raw_filelist, list):
+        for item in raw_filelist:
+            if not isinstance(item, dict):
+                continue
+            file_name = item.get("fileName") or item.get("file_name") or ""
+            file_url = item.get("fileUrl") or item.get("file_url") or ""
+            if not file_name and not file_url:
+                continue
+            file_type = item.get("fileType") or item.get("file_type") or ""
+            file_size = item.get("fileSize") or item.get("file_size") or ""
+            size_bytes = _opt_int(
+                item.get("_fileSize") or item.get("file_size_bytes") or item.get("_file_size")
+            )
+            files.append(
+                SubjectiveFileSnapshot(
+                    file_name=str(file_name),
+                    file_url=str(file_url),
+                    file_type=str(file_type),
+                    file_size=str(file_size),
+                    size_bytes=size_bytes,
+                )
+            )
+    time_value = raw.get("time")
+    time_text = str(time_value) if time_value is not None else None
+    if not content_text and not files and not time_text:
+        return None
+    return SubjectiveAnswerSnapshot(
+        content=content_text,
+        attachments=tuple(files),
+        time=time_text,
     )
 
 
