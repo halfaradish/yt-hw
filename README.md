@@ -2,6 +2,8 @@
 
 在终端里处理雨课堂**全客观题作业**（单选、多选、判断、填空）：查看待办与剩余作答次数，用你选的解法生成答案，在人工确认和安全闸门下提交，并把每一步留在本机可查。
 
+另有一个与默认模式**并列**的**自由模式**：`yt-hw free open` 打开复用默认登录 profile 的可见 Chrome，加载 `yt-hw-free` skill 的 Agent 用通用页面原语自己读题、看课件、查公告、作答和点提交。它用来处理默认模式没有建模的页面任务，**没有策略闸门、人工确认或自动对账**，只在用户明确选择时使用，详见 [自由模式](docs/free-mode.md)。
+
 > 仅用于允许此类工具的课程。不保证分数，不绕过人机验证，也不代替你登录。
 
 ## 它能帮你做什么
@@ -12,10 +14,15 @@
 - **有账可查**：提交、结果和原始证据保存在本机，`report` 随时回看。
 - **课程资料也能离线用**：把课件、附件和传统练习同步到本机，归档/解码练习字体与题干图片，
   提取文字、搜索、主动回忆复习、查看错题快照并导出复习包。
+- **自由模式（页面全开）**：给 Agent 一个已登录的可见浏览器和与雨课堂无关的通用页面原语
+  （`snapshot` / `shot` / `click` / `fill` / `press` / `scroll` / `wait` / `goto` / `eval`），
+  由它自己完成读题、翻课件、查公告、作答与提交。**没有**策略、确认、attempt 账本或 `sync`
+  对账；默认只读，提交必须由你明确授权。它不会让上面的默认流程变得更不安全，也不能拿默认
+  模式的账本为它的操作背书。
 
 ## 开始之前
 
-- 只处理你本人账号、当前选中的一门课、待办列表中的全客观题作业；不处理主观题、签到、讨论、考试。
+- 以下边界针对**默认模式**：只处理你本人账号、当前选中的一门课、待办列表中的全客观题作业；不处理主观题、签到、讨论、考试。自由模式不受这些流程限制，但也因此没有任何自动安全保证，见 [自由模式](docs/free-mode.md)。
 - 只支持 `https://www.yuketang.cn`；接口或状态读不清时会报错或停下，不会猜。
 - 需要 Python 3.12+、[uv](https://docs.astral.sh/uv/) 和 Google Chrome；用 Edge 请设 `YT_HW_BROWSER_CHANNEL=msedge`。
 - 不做验证码/滑块绕过、多账号、多课程并行、云同步、代理池、常驻定时器、图形界面，也不会改你的 Agent 配置。
@@ -77,6 +84,36 @@ yt-hw run                                 # 下一次 run 才会提交
 
 `approve` 确认的是「题目 + 规范化答案」的精确组合；答案改一个字就失效。完整规则见 [CLI 参考](docs/cli.md#人工复核与最后机会)。
 
+## 自由模式：把页面交给 Agent（没有安全闸门）
+
+仅在默认模式和资料库都覆盖不了、且你明确愿意自己承担结果时使用。它和默认模式**共享**
+登录 profile（`chrome-profile/`）；不再要求重新扫码，但两个模式**不能同时运行**（由
+`chrome-profile.lock` 互斥并给出冲突提示），登录态/账号改动也会互相影响。账本仍完全分开：
+自由模式只用 `YT_HW_HOME/free/`，不会改动默认模式的提交规则与记录。
+
+```powershell
+yt-hw free open --json        # 可见 Chrome + 共享默认登录 profile；默认未登录时由你本人扫码
+yt-hw free snapshot --json    # Agent 看页面文本与可点击的 eN 引用
+yt-hw free click --ref e3 --json
+yt-hw free shot --json        # 看课件/图片；截图存到本机会话目录
+yt-hw free close --json
+```
+
+- 原语还包括 `fill`、`type`、`press`、`scroll`、`wait`、`goto`、`eval`、`status`；都是通用
+  浏览器能力，不包含任何雨课堂题型/提交逻辑。完整契约见 [自由模式](docs/free-mode.md) 与
+  [skill 契约](skills/yt-hw-free/references/cli-contract.md)。
+- **没有策略闸门、人工确认、attempt 账本或未决提交对账**；点击是否生效要 Agent 自己
+  用页面状态确认。`yt-hw report` / `sync` 看不到自由模式的操作，也不会替它对账。
+- 授权规则写在 [yt-hw-free skill](skills/yt-hw-free/SKILL.md)：默认只读，提交须用户明确
+  授权，结果不明时停下汇报且**绝不重点击**；登录、滑块、验证码由你本人在可见窗口完成。
+  skill 不是沙箱，不遵守规则的 Agent 拦不住，是否使用取决于你信任所用 Agent。
+- **共享登录 profile 的单浏览器锁**：自由模式开着时跑默认命令会得到 `ProfileInUseError`
+  （请先 `yt-hw free close` 或关闭自由窗口）；默认命令或 `login` 开着时 `free open` 会提示
+  等待其结束。不要在用自由模式时退出登录或切换账号；旧 `free-profile/` 不再使用。
+- `yt-hw skill export <skills-dir> --name yt-hw-free` 可导出该 skill。
+- 未能解决的问题不要用自由模式“绕过”默认模式的确认或未决状态；具体边界的完整说明见
+  [自由模式](docs/free-mode.md)。
+
 ## 只读课程资料库
 
 `yt-hw library` 把课程资料同步到本机：章节与资料清单、课件/附件原件、在线课件整页图与文字、
@@ -97,13 +134,14 @@ yt-hw library export .\course-materials
 
 ## 数据与隐私
 
-数据都在本机 `YT_HW_HOME`（默认 `%LOCALAPPDATA%\yt-hw`）：`state.db`、`blobs/` 和专用 Chrome 登录态。里面有登录凭据、题目、答案和提交记录，**不要提交或分享**。用 LLM 时只发送当前题目的题面、选项、图片和已有反馈，不发送 Cookie。详见 [CLI 参考 · 数据与隐私](docs/cli.md#数据与隐私)。
+数据都在本机 `YT_HW_HOME`（默认 `%LOCALAPPDATA%\yt-hw`）：`state.db`、`blobs/`、默认与自由模式共享的 `chrome-profile/` 及其 `chrome-profile.lock`，以及自由模式的 `free/sessions/`（会话日志、截图）。里面有登录凭据、题目、答案、提交记录和页面截图，**不要提交或分享**。用 LLM 时只发送当前题目的题面、选项、图片和已有反馈，不发送 Cookie。详见 [CLI 参考 · 数据与隐私](docs/cli.md#数据与隐私)与[自由模式](docs/free-mode.md)。
 
 ## 更多文档
 
 - [CLI 参考：安装、命令、退出码、答案单格式、配置项](docs/cli.md)
 - [课程资料库：命令、资料类型、复习与导出](docs/library.md)
-- [Agent skill：作业](skills/yt-hw-homework/SKILL.md) / [资料库](skills/yt-hw-library/SKILL.md)
+- [自由模式：共享登录 profile、命令契约、授权与边界](docs/free-mode.md)
+- [Agent skill：作业](skills/yt-hw-homework/SKILL.md) / [资料库](skills/yt-hw-library/SKILL.md) / [自由模式](skills/yt-hw-free/SKILL.md)
 - [架构与安全不变量](docs/architecture.md)
 - [开发、测试与扩展](docs/development.md)
 - [ADR：设计决策](docs/adr/)

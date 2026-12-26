@@ -23,6 +23,10 @@ class SessionUnavailable(YtHwError):
     """The dedicated browser session could not be started or reached."""
 
 
+class ProfileInUseError(SessionUnavailable):
+    """The shared Chrome login profile is locked by another live browser session."""
+
+
 class HumanInterventionRequired(YtHwError):
     """A human must act (scan a QR code, solve a challenge, or confirm)."""
 
@@ -85,6 +89,14 @@ class SubmissionUncertain(YtHwError):
 
 class FontDecodeError(YtHwError):
     """The dynamic font could not be decoded reliably."""
+
+
+class FreeModeError(YtHwError):
+    """A free-mode page operation failed.
+
+    Free mode has no policy gate, attempt ledger or automatic reconciliation;
+    failures here never claim anything about remote submission state.
+    """
 
 
 class LibraryError(YtHwError):

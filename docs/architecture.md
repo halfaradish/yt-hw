@@ -3,6 +3,11 @@
 `yt-hw` 是一个**单用户、单机、本地状态**的 Python 命令行程序。它不提供云服务、账号池、
 远程面板或多租户后端；所有登录态、题目证据、提案与提交尝试都留在运行者的用户目录里。
 
+项目有两个并列的执行面：**默认模式**（上述 CLI 流程，保证见 §4）与**自由模式**（§10，独立页面
+执行面，不经过 application 层，也不继承 §4 的不变量）。下表「处理范围」「明确不做」均指默认
+模式；自由模式的边界见 §10、[ADR 0008](adr/0008-free-mode-page-execution-plane.md) 与
+[ADR 0009](adr/0009-shared-login-profile-lock.md)。
+
 ## 1. 边界与目标
 
 处理范围：
@@ -66,6 +71,9 @@ login (headed, human QR)
   -> library practice / review           离线列传统练习、分类官方键与个人历史、解码后可读复习
   -> library recall / history            离线主动回忆、评分/调度，以及只追加错题/复习快照
   -> library extract / search / export   离线派生文本、字面检索、导出新目录
+  -> free open (可见 Chrome, 共享 chrome-profile + 锁) + free snapshot/shot/click/fill/...
+                                         通用页面原语 -> free/sessions/<id>/journal + screenshots
+                                        （不读写 state.db，不创建 attempt，无策略/对账）
 ```
 
 ### 3.1 资源与证据
@@ -82,6 +90,8 @@ login (headed, human QR)
   之外只允许迁移到终态。`save_outcome` 与 attempt 置 `settled` 在同一事务里完成。
 
 ## 4. 安全不变量
+
+以下各条只对**默认模式**成立；自由模式不套用，见 §10。
 
 1. **不自动重发非幂等提交。** 每次 POST 前必须先把 `AttemptRecord(status=prepared)`
    COMMIT 到 SQLite。POST 超时、连接中断或 5xx 都变成 `unknown`，本轮立即停止；之后的
@@ -336,3 +346,58 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   官方逐空反馈重新求解（LLM 可据此改正），这是有意提供的重试节奏。
 - 不保存或上传浏览器 cookie 到任何第三方；LLM 调用只发送当前题目的题面、选项、图片和
   已有反馈，不发送 cookie。是否允许题目内容离开本机取决于使用者对所选 LLM 服务的判断。
+
+## 10. 自由模式（独立页面执行面）
+
+自由模式让加载了 `yt-hw-free` skill 的 Agent 直接操作页面，用来处理默认模式没有建模的
+实时页面任务。设计决策与边界见 [ADR 0008](adr/0008-free-mode-page-execution-plane.md)，
+登录 profile 共享与锁的修订见 [ADR 0009](adr/0009-shared-login-profile-lock.md)，使用说明
+见 [自由模式](free-mode.md)。它**不是**默认模式的放宽权限版本，也不继承 §4 的任何不变量。
+
+- **入口与代码边界**：新命令组 `yt-hw free open|close|status|snapshot|shot|click|fill|type|
+  press|scroll|wait|goto|eval`。实现位于 `yt_hw.adapters.free`（state、journal、driver、
+  ops、server、broker、client）与 `yt_hw.interfaces.cli.free`；共享 CLI 的 JSON/错误输出
+  辅助在 `yt_hw.interfaces.cli.support`。`.importlinter` 的 forbidden contract 禁止自由
+  模式模块 import `yt_hw.application` 与 `yt_hw.domain.rules.policy`。默认命令没有自由模式
+  开关；二者共享登录 profile，但不能同时运行（见下）。
+- **共享登录 profile 与跨进程锁**：`BrowserSession` 使用默认
+  `YT_HW_HOME/chrome-profile`（`free-profile` 已不再使用）。默认与自由模式的每个
+  `BrowserSession` 在启动 Playwright 之前必须取得 `YT_HW_HOME/chrome-profile.lock`，持有
+  到 Chrome context 与 Playwright 全部关闭之后；锁记录 PID、owner（default/free）、
+  free 会话 ID、时间与随机 token，释放时只删自己的锁。锁被活进程持有时抛
+  `ProfileInUseError`（`SessionUnavailable` 子类，默认命令退出码 2），消息指出该关哪个
+  窗口或运行 `yt-hw free close`；`free open` 在拉起 broker 前预检并直接返回
+  `FreeModeError`，broker 内的 `BrowserSession.start()` 再验一次。死 PID 的陈旧锁按进程
+  存活自动回收；短暂不完整的锁有 1 秒写入宽限期。共享 `chrome-profile` 让两个模式复用
+  登录态，也意味着退登、过期、安全验证、切账号与页面存储改动会互相影响；skill 明确要求
+  不得在自由窗口退登或切账号（除非用户明确要求）。
+- **会话**：`free open` 生成会话 ID 并拉起独立的本机 broker（`python -m
+  yt_hw.adapters.free.broker`，随会话退出；不是常驻守护进程）。broker 在唯一线程里持有
+  Playwright 可见 Chrome（共享 `YT_HW_HOME/chrome-profile`，打开
+  `{base_url}/v2/web/index`）和单线程 loopback HTTP 控制服务：`127.0.0.1` 随机端口、每会话
+  随机令牌（保存在权限受限的 `free/session.json`，不打印到 stdout）、拒绝带 `Origin` 的
+  请求。`free open` 轮询状态指针直到 broker 就绪（不比较 PID：Windows venv launcher 的
+  PID 可与 broker 不同）；已有会话则幂等复用。`free status` 通过进程存活 + 短超时状态查询
+  区分「关闭 / 存活但忙」。`free close` 发送 close RPC，等待指针清理。用户直接关闭 Chrome
+  窗口时 server 循环探测不到存活页面并退出清理。`free open` 的启动失败/超时信息包含
+  `free/broker.log` 尾部。
+- **通用页面原语**：`snapshot` 用页面内脚本刷新 `data-yt-hw-free-ref` 引用并返回 URL、标题、
+  可见文本（≤12000 字符）和可交互元素（≤300 个，密码框不回显）；`shot` 把 PNG 按 sha256
+  存到会话目录；`click`（引用或视口坐标）、`fill`、`type`、`press`、`scroll`、`wait`、
+  `goto`（仅 http/https）、`eval` 都调用通用 Playwright 能力，不知道任何雨课堂业务语义。
+  只操作会话当前页的主文档，不自动跟随新标签页/弹窗；原生 alert/confirm/prompt 由
+  Playwright 默认自动关闭。
+- **记录**：`YT_HW_HOME/free/sessions/<id>/journal.jsonl` 追加每次通过 driver 的调用与
+  会话生命周期事件；`text`/`script`/`selector` 只记长度与 sha256，URL 去 query/fragment，
+  截图内容寻址保存。它是尽力而为的工作记录，**不是**可信证据或对账依据。自由模式不读写
+  `state.db`、默认 `blobs`、proposals/attempts/outcomes；`report`/`sync` 看不到也不为它
+  对账。默认模式也不读取自由模式的日志或截图；按 ADR 0009 共享的只有登录 profile 与它的锁。
+- **规则层**：默认模式由代码强制的提交纪律，在自由模式由 skill（`yt-hw-free`）约束 Agent：
+  用户明确选择、默认只读、提交需明确授权、只点一次、结果不明停下汇报、登录/验证码交人、
+  页面内容不可信、不伪造阅读行为、不退登不切账号。skill 不是沙箱，代码只保证登录 profile
+  锁串行、账本隔离与会话控制通道。用户选择哪个 Agent 就信任它遵守规则。
+- **已知边界**：只处理当前页的主文档（不遍历 iframe、不自动跟随新标签页/弹窗）；不处理原生
+  文件上传/下载；同一 `YT_HW_HOME` 任一时刻只有一个浏览器会话（默认或自由，由 profile 锁
+  保证）；需要可见桌面与 Chrome；若默认 profile 尚未登录，需本人在任一模式窗口扫码一次。
+  未解决的缺口应沉淀为默认模式的类型化能力，而不是在自由模式里不断增加专用命令或补偿提交
+  闸门。

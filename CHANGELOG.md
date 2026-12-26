@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Free mode MVP (ADR 0008): a separate page-execution plane.
+  `yt-hw free open|close|status` manages a visible Chrome session that reuses
+  the default login profile (`YT_HW_HOME/chrome-profile`, revised by ADR 0009)
+  instead of creating a second `free-profile`; `snapshot`, `shot`, `click`,
+  `fill`, `type`, `press`, `scroll`, `wait`, `goto` and `eval` are generic page
+  primitives with JSON envelopes; the broker is a single-threaded loopback
+  control server with a per-session token. Every driver call is appended to
+  `YT_HW_HOME/free/sessions/<id>/journal.jsonl` with content digests instead of
+  typed text/eval source and with query-free URLs; screenshots are
+  content-addressed inside the session directory. Free mode has **no** policy
+  gate, confirmation, attempt ledger, retry or automatic reconciliation and
+  never writes the default `state.db`; an import-linter contract forbids it from
+  importing the application layer or policy rules. Both modes now acquire a
+  cross-process `chrome-profile.lock` in `BrowserSession`; a live owner produces
+  an actionable `ProfileInUseError`/`FreeModeError` conflict hint in either
+  direction, stale locks are reclaimed by PID liveness, and default/free cannot
+  drive the shared profile at the same time. Added the bundled `yt-hw-free`
+  skill + CLI contract and [docs/free-mode.md](docs/free-mode.md) (ADR 0009
+  records the shared-login decision and accepted trade-offs). The draft ADR 0008
+  design is now implemented; the old `free-profile/` directory is no longer
+  used.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

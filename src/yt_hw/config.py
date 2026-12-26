@@ -36,6 +36,28 @@ class DataPaths:
     def browser_profile_dir(self) -> Path:
         return self.home / "chrome-profile"
 
+    @property
+    def free_dir(self) -> Path:
+        """Free-mode sessions and control files; never the default state ledger.
+
+        Free mode shares ``browser_profile_dir`` (and its lock) with default
+        mode; no separate free-mode browser profile is created.
+        """
+
+        return self.home / "free"
+
+    @property
+    def free_sessions_dir(self) -> Path:
+        return self.free_dir / "sessions"
+
+    @property
+    def free_session_file(self) -> Path:
+        return self.free_dir / "session.json"
+
+    @property
+    def free_broker_log(self) -> Path:
+        return self.free_dir / "broker.log"
+
 
 @dataclass(frozen=True, slots=True)
 class AppConfig:

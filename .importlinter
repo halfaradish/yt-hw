@@ -11,3 +11,13 @@ layers =
     yt_hw.adapters
     yt_hw.application
     yt_hw.domain
+
+[importlinter:contract:free-mode-isolation]
+name = Free mode never enters the bounded application layer
+type = forbidden
+source_modules =
+    yt_hw.adapters.free
+    yt_hw.interfaces.cli.free
+forbidden_modules =
+    yt_hw.application
+    yt_hw.domain.rules.policy

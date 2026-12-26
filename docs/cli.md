@@ -67,6 +67,11 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 | `yt-hw report [--limit N]` | 查看本机账本结果、未决提交与最近提案统计（不联网）。 |
 | `yt-hw skill path [--name ...]` / `yt-hw skill export <skills-dir> [--name ...]` | 查看或导出随安装包分发的 Agent skill；不联网。 |
 | `yt-hw library ...` | 只读课程资料库。完整命令、提取边界与导出结构见 [library.md](library.md)。 |
+| `yt-hw free ...` | **自由模式**（独立执行面）：可见浏览器、通用页面原语与会话记录；没有策略闸门、确认或自动对账，详见 [free-mode.md](free-mode.md)。 |
+
+以上除 `free` 外都是默认模式。`yt-hw free` 是另一条执行面，不读写默认账本，也不继承上面的
+提交闸门；完整命令、JSON 契约与边界见 [free-mode.md](free-mode.md) 与
+[CLI 契约](../skills/yt-hw-free/references/cli-contract.md)。
 
 `--leaf` 在 `plan`、`ingest`、`questions`、`propose`、`run` 上可重复指定。
 
@@ -102,7 +107,8 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 | 3 | 存在未决提交。先 `yt-hw report --json`、`yt-hw sync`；状态明确前不会发送新提交。 |
 
 其他命令沿用错误映射：配置/存储/输入错误为 1；登录失效、浏览器不可用或需要人工处理（例如
-登录超时、`doctor` 发现登录态无效）为 2；成功为 0。`sync` 仍有未决时返回 3。
+登录超时、`doctor` 发现登录态无效、共享 `chrome-profile` 被自由模式占用时的
+`ProfileInUseError`）为 2；成功为 0。`sync` 仍有未决时返回 3。
 
 `exit 0` 或 `errors=0` 都不代表全部题已提交。逐题 FAILED/REFUSED 的提案会被策略判为
 `not_ready`，在 auto 报告中是 `kind=skipped`（dry-run/review 中是 `kind=proposal`），计入
@@ -269,7 +275,13 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
   （schema v4，迁移保留原数据）；练习快照/回忆尝试与作业账本表完全分开；
 - `blobs/`：作业响应原文、动态字体、题目图片、提交响应，以及只读资料库的章节/叶子/课件
   原始 JSON、传统练习原始响应、练习字体与题干图片、附件原件、整页图和图片；
-- `chrome-profile/`：专用浏览器登录态（含 Cookie）。
+- `chrome-profile/`：默认模式与自由模式**共享**的浏览器登录态（含 Cookie）；
+- `chrome-profile.lock`：共享登录 profile 的跨进程锁（记录 PID、占用模式、free 会话 ID、
+  时间与随机 token）；默认模式和自由模式同时只有一个能占用 profile。旧的 `free-profile/`
+  不再使用，可手动删除；
+- `free/`：自由模式的 `session.json`（含本机控制令牌）、`broker.log`、`sessions/<id>/`
+  的 `journal.jsonl` 与截图。会话日志只记参数摘要/脱敏 URL；截图与日志可能含页面个人信息，
+  且不是提交证据。
 
 这些包含登录凭据、题目、答案与作答历史，**都是敏感数据，不要提交或分享**。
 CLI 不带预置 API key，也不硬编码真实课堂、学校、SKU、账号、答案或 Cookie；这些值只来自
@@ -281,8 +293,11 @@ Agent skill 的答案文件由 Agent 写到系统临时目录，不属于 `YT_HW
 
 - [架构与安全不变量](architecture.md)
 - [课程资料库](library.md)
+- [自由模式：独立页面执行面、授权与边界](free-mode.md)
 - [开发、测试与扩展](development.md)
 - 设计决策记录在 `docs/adr/`：[本地有界 CLI](adr/0001-local-bounded-cli.md)、
   [提交前重新 GET 与轮廓解码](adr/0002-fresh-get-and-outline-decoding.md)、
-  [Agent 窗口与 skill 契约](adr/0003-agent-window-skill-contract.md)
+  [Agent 窗口与 skill 契约](adr/0003-agent-window-skill-contract.md)、
+  [自由模式](adr/0008-free-mode-page-execution-plane.md)、
+  [共享登录 profile 与锁](adr/0009-shared-login-profile-lock.md)
 - [CHANGELOG](../CHANGELOG.md)

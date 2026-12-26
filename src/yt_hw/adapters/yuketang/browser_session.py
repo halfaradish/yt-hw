@@ -16,6 +16,11 @@ from playwright.sync_api import (
 )
 from playwright.sync_api import Error as PlaywrightError
 
+from yt_hw.adapters.profile_lock import (
+    ProfileLock,
+    ProfileOwner,
+    acquire_profile_lock,
+)
 from yt_hw.domain.errors import (
     HumanInterventionRequired,
     LoginExpired,
@@ -56,12 +61,17 @@ class BrowserSession:
         headless: bool = True,
         channel: str = "chrome",
         timeout_ms: int = 45_000,
+        lock_owner: ProfileOwner = "default",
+        lock_session_id: str | None = None,
     ) -> None:
         self._profile_dir = profile_dir
         self.base_url = base_url.rstrip("/")
         self._headless = headless
         self._channel = channel
         self._timeout_ms = timeout_ms
+        self._lock_owner = lock_owner
+        self._lock_session_id = lock_session_id
+        self._profile_lock: ProfileLock | None = None
         self._playwright: Playwright | None = None
         self._context: BrowserContext | None = None
         self._page: Page | None = None
@@ -89,6 +99,14 @@ class BrowserSession:
         if self._playwright is not None:
             return
         self._profile_dir.mkdir(parents=True, exist_ok=True)
+        # Default mode and free mode share this Chrome profile. Hold an
+        # exclusive cross-process lock for the whole browser lifetime: Chrome
+        # cannot open one user-data-dir from two live persistent contexts.
+        self._profile_lock = acquire_profile_lock(
+            self._profile_dir,
+            owner=self._lock_owner,
+            session_id=self._lock_session_id,
+        )
         try:
             self._playwright = sync_playwright().start()
             self._context = self._playwright.chromium.launch_persistent_context(
@@ -113,19 +131,28 @@ class BrowserSession:
                 "无法启动专用 Chrome 会话；请确认已安装 Google Chrome，"
                 f"或设置 YT_HW_BROWSER_CHANNEL。原始错误: {self._short_error(exc)}"
             ) from exc
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
         context = self._context
         playwright = self._playwright
+        profile_lock = self._profile_lock
         self._page = None
         self._context = None
         self._playwright = None
-        if context is not None:
-            with contextlib.suppress(PlaywrightError):
-                context.close()
-        if playwright is not None:
-            with contextlib.suppress(PlaywrightError):
-                playwright.stop()
+        self._profile_lock = None
+        try:
+            if context is not None:
+                with contextlib.suppress(PlaywrightError):
+                    context.close()
+            if playwright is not None:
+                with contextlib.suppress(PlaywrightError):
+                    playwright.stop()
+        finally:
+            if profile_lock is not None:
+                profile_lock.release()
 
     @staticmethod
     def _short_error(exc: BaseException) -> str:

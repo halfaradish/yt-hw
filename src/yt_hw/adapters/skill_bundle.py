@@ -10,7 +10,8 @@ from yt_hw.domain.errors import ConfigError
 
 SKILL_NAME = "yt-hw-homework"
 LIBRARY_SKILL_NAME = "yt-hw-library"
-SKILL_NAMES = frozenset({SKILL_NAME, LIBRARY_SKILL_NAME})
+FREE_SKILL_NAME = "yt-hw-free"
+SKILL_NAMES = frozenset({SKILL_NAME, LIBRARY_SKILL_NAME, FREE_SKILL_NAME})
 
 
 class SkillBundleError(ConfigError):

@@ -1,0 +1,327 @@
+"""``yt-hw free``: the unrestricted page-execution plane.
+
+These commands deliberately avoid the default homework pipeline: no policy
+gate, no proposals, no attempt ledger, no confirmation and no reconciliation.
+They open a dedicated visible browser and expose page-agnostic primitives for
+an Agent acting on the user's explicit instructions.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import typer
+
+from yt_hw.adapters.free.client import (
+    call_free_operation,
+    close_free_session,
+    free_session_status,
+    open_free_session,
+)
+from yt_hw.config import load_config
+from yt_hw.interfaces.cli.support import echo_json, execute
+
+free_app = typer.Typer(
+    help="自由模式：可见浏览器 + 通用页面原语；没有策略闸门、确认与自动对账",
+    no_args_is_help=True,
+)
+
+_JSON_HELP = "输出 JSON"
+
+
+def _perform(
+    op: str,
+    args: dict[str, Any],
+    json_mode: bool,
+    human: Any,
+) -> int:
+    result = call_free_operation(load_config().paths, op, args)
+    if json_mode:
+        echo_json(result)
+    else:
+        human(result)
+    return 0
+
+
+def _drop_none(args: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in args.items() if value is not None}
+
+
+@free_app.command("open")
+def free_open(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
+    """启动可见 Chrome 自由模式会话（复用默认登录 profile，受跨进程锁保护）。"""
+
+    def action() -> int:
+        result = open_free_session(load_config())
+        if json_mode:
+            echo_json(result)
+        elif result.get("already_open"):
+            typer.echo(f"自由模式会话已在运行：{result.get('session_id')}")
+        else:
+            typer.echo(f"已打开自由模式 Chrome 会话：{result.get('session_id')}")
+            typer.echo("若尚未登录，请在该窗口内本人扫码；本工具不处理验证码。")
+            typer.echo("自由模式没有策略闸门与自动对账；提交由你授权，后果由你负责。")
+        return 0
+
+    execute(json_mode, action)
+
+
+@free_app.command("close")
+def free_close(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
+    """关闭自由模式会话及其可见 Chrome 窗口。"""
+
+    def action() -> int:
+        result = close_free_session(load_config().paths)
+        if json_mode:
+            echo_json(result)
+        elif result.get("closed"):
+            typer.echo(f"已关闭自由模式会话：{result.get('session_id')}")
+        else:
+            typer.echo("没有活动的自由模式会话。")
+        return 0
+
+    execute(json_mode, action)
+
+
+@free_app.command("status")
+def free_status(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
+    """查看自由模式会话是否在运行（只读）。
+
+    如果会话正忙（例如在等待页面文本），这里会返回 busy=true 而不是误报已关闭。
+    """
+
+    def action() -> int:
+        result = free_session_status(load_config().paths)
+        if json_mode:
+            echo_json(result)
+        elif not result.get("open"):
+            typer.echo("没有活动的自由模式会话。")
+        elif result.get("busy"):
+            typer.echo(f"自由模式会话在运行（正忙或暂未响应）：{result.get('session_id')}")
+        else:
+            typer.echo(f"自由模式会话在运行：{result.get('session_id')}")
+            if result.get("url"):
+                typer.echo(f"当前页面：{result.get('url')}")
+        return 0
+
+    execute(json_mode, action)
+
+
+@free_app.command("snapshot")
+def free_snapshot(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
+    """读取当前标签页：URL、标题、可见文本和带 eN 引用的可交互元素。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(f"URL: {result.get('url', '')}")
+        typer.echo(f"标题: {result.get('title', '')}")
+        text = result.get("text")
+        if isinstance(text, str) and text:
+            typer.echo("--- 文本 ---")
+            typer.echo(text)
+        elements = result.get("elements")
+        if isinstance(elements, list) and elements:
+            typer.echo("--- 元素 ---")
+            for element in elements:
+                if not isinstance(element, dict):
+                    continue
+                bits = [f"{element.get('ref')} [{element.get('role')}] {element.get('name', '')}"]
+                if "value" in element:
+                    bits.append(f"value={element['value']!r}")
+                if element.get("checked") is True:
+                    bits.append("checked")
+                if element.get("disabled"):
+                    bits.append("disabled")
+                typer.echo("  " + " ".join(bits))
+        elif result.get("elements_truncated"):
+            typer.echo("（页面元素过多，已截断）")
+
+    def action() -> int:
+        return _perform("snapshot", {}, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("shot")
+def free_shot(
+    full_page: bool = typer.Option(False, "--full-page", help="截取整个可滚动页面"),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """保存当前页面截图为 PNG（内容寻址到本机会话目录），返回路径与 sha256。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(f"截图已保存：{result.get('path')}")
+        typer.echo(f"sha256: {result.get('sha256')}（{result.get('bytes')} 字节）")
+
+    def action() -> int:
+        return _perform("shot", {"full_page": full_page}, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("click")
+def free_click(
+    ref: str | None = typer.Option(None, "--ref", help="snapshot 返回的元素引用，如 e3"),
+    x: int | None = typer.Option(None, "--x", help="坐标点击的横坐标"),
+    y: int | None = typer.Option(None, "--y", help="坐标点击的纵坐标"),
+    button: str = typer.Option("left", "--button", help="left、right 或 middle"),
+    count: int = typer.Option(1, "--count", min=1, max=3, help="点击次数（1–3）"),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """点击页面元素（--ref）或坐标（--x、--y）。"""
+
+    def render(result: dict[str, Any]) -> None:
+        if result.get("ref"):
+            target = f"元素 {result['ref']}"
+        else:
+            target = f"坐标 ({result.get('x')}, {result.get('y')})"
+        typer.echo(f"已发送点击：{target}。请再用 snapshot 确认页面结果。")
+
+    def action() -> int:
+        args = _drop_none({"ref": ref, "x": x, "y": y})
+        args["button"] = button
+        args["count"] = count
+        return _perform("click", args, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("fill")
+def free_fill(
+    ref: str = typer.Option(..., "--ref", help="snapshot 返回的元素引用"),
+    text: str = typer.Option(..., "--text", help="要填入的文本（会替换原值）"),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """直接设置输入框/文本域的值（替换），随后请重新 snapshot 验证。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(f"已向 {result.get('ref')} 填入文本。请再用 snapshot 验证字段值。")
+
+    def action() -> int:
+        return _perform("fill", {"ref": ref, "text": text}, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("type")
+def free_type(
+    ref: str = typer.Option(..., "--ref", help="snapshot 返回的元素引用"),
+    text: str = typer.Option(..., "--text", help="逐字符输入的文本"),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """聚焦元素后逐字符输入（触发键盘事件；与 fill 的整值设置不同）。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(f"已向 {result.get('ref')} 逐字符输入。请再用 snapshot 验证字段值。")
+
+    def action() -> int:
+        return _perform("type", {"ref": ref, "text": text}, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("press")
+def free_press(
+    key: str = typer.Option(..., "--key", help="按键名，如 Enter、Tab、Escape、Control+A"),
+    ref: str | None = typer.Option(None, "--ref", help="聚焦到该元素后按键；省略则按当前焦点"),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """按下一个键（可选先聚焦某个元素）。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(f"已发送按键 {result.get('key')}。请再用 snapshot 确认页面结果。")
+
+    def action() -> int:
+        args = _drop_none({"key": key, "ref": ref})
+        return _perform("press", args, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("scroll")
+def free_scroll(
+    direction: str = typer.Option("down", "--direction", help="up、down、left 或 right"),
+    amount: int = typer.Option(600, "--amount", min=1, max=20000, help="滚动像素"),
+    ref: str | None = typer.Option(None, "--ref", help="滚动该元素内部；省略则滚动页面"),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """滚动页面或某个元素内部。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(
+            f"已滚动 {result.get('direction')} {result.get('amount')} 像素。"
+            "请再用 snapshot 或 shot 查看。"
+        )
+
+    def action() -> int:
+        args = _drop_none({"direction": direction, "amount": amount, "ref": ref})
+        return _perform("scroll", args, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("wait")
+def free_wait(
+    text: str | None = typer.Option(None, "--text", help="等到可见文本包含该子串"),
+    selector: str | None = typer.Option(None, "--selector", help="等到 CSS 选择器可见"),
+    url: str | None = typer.Option(None, "--url", help="等到当前 URL 包含该子串"),
+    ms: int | None = typer.Option(None, "--ms", min=0, max=120000, help="固定等待毫秒数"),
+    timeout_ms: int | None = typer.Option(
+        None, "--timeout-ms", min=100, max=120000, help="条件等待的超时（默认 10000）"
+    ),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """等待页面条件（--text / --selector / --url）或固定时间（--ms），四选一。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(f"等待完成（{result.get('condition')}）。请再用 snapshot 确认页面。")
+
+    def action() -> int:
+        args = _drop_none(
+            {
+                "text": text,
+                "selector": selector,
+                "url": url,
+                "ms": ms,
+                "timeout_ms": timeout_ms,
+            }
+        )
+        return _perform("wait", args, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("goto")
+def free_goto(
+    url: str = typer.Option(..., "--url", help="要导航到的 http/https URL"),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """在当前标签页导航到 http/https URL。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(f"已导航：{result.get('url')}")
+        if result.get("title"):
+            typer.echo(f"标题: {result.get('title')}")
+
+    def action() -> int:
+        return _perform("goto", {"url": url}, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("eval")
+def free_eval(
+    script: str = typer.Option(
+        ..., "--script", help="在当前页面执行的 JavaScript 表达式或函数源码"
+    ),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """在当前页面执行 JavaScript 并返回 JSON 可序列化的结果。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(json.dumps(result.get("result"), ensure_ascii=False, indent=2))
+
+    def action() -> int:
+        return _perform("eval", {"script": script}, json_mode, render)
+
+    execute(json_mode, action)

@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import json
-import os
-import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
 import typer
-from pydantic import BaseModel
 
 from yt_hw import __version__
 from yt_hw.adapters.skill_bundle import (
+    FREE_SKILL_NAME,
     LIBRARY_SKILL_NAME,
     SKILL_NAME,
     bundled_skill_dir,
@@ -42,13 +39,7 @@ from yt_hw.application.usecases.propose import ProposeService
 from yt_hw.application.usecases.review import ReviewService
 from yt_hw.bootstrap import build_context
 from yt_hw.config import load_config
-from yt_hw.domain.errors import (
-    ConfigError,
-    HumanInterventionRequired,
-    LoginExpired,
-    SessionUnavailable,
-    YtHwError,
-)
+from yt_hw.domain.errors import ConfigError
 from yt_hw.domain.model.course import CourseSummary, PlanReport
 from yt_hw.domain.model.enums import (
     OutcomeClassification,
@@ -64,12 +55,17 @@ from yt_hw.domain.model.library import (
     LibraryProblemType,
 )
 from yt_hw.domain.model.proposal import AnswerProposal
+from yt_hw.interfaces.cli.free import free_app
+from yt_hw.interfaces.cli.support import echo_json as _echo_json
+from yt_hw.interfaces.cli.support import execute as _execute
 
 app = typer.Typer(
     name="yt-hw",
     help=(
         "雨课堂客观作业自动答题：本地单用户、可审计、默认逐题自动提交，"
         "但在最后机会/低置信/未知状态前必须停下。"
+        "另有独立的自由模式 `yt-hw free`"
+        "（可见浏览器 + 通用页面原语，没有策略闸门与自动对账）。"
     ),
     no_args_is_help=True,
     add_completion=False,
@@ -84,6 +80,7 @@ library_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(library_app, name="library")
+app.add_typer(free_app, name="free")
 
 
 def _version_callback(value: bool) -> None:
@@ -104,65 +101,6 @@ def _root(
 ) -> None:
     """雨课堂客观作业自动答题。"""
     _ = version
-
-
-def _exit_code_for_error(exc: BaseException) -> int:
-    if isinstance(exc, (LoginExpired, SessionUnavailable, HumanInterventionRequired)):
-        return 2
-    return 1
-
-
-def _emit_error(json_mode: bool, exc: BaseException) -> None:
-    if json_mode:
-        typer.echo(
-            json.dumps(
-                {
-                    "ok": False,
-                    "error": {"type": type(exc).__name__, "message": str(exc)},
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-    else:
-        typer.echo(f"错误：{exc}", err=True)
-
-
-def _execute(json_mode: bool, action: Callable[[], int | None]) -> None:
-    """Run one command body and convert errors to CLI messages and exit codes."""
-
-    try:
-        code = action()
-    except typer.Exit:
-        raise
-    except YtHwError as exc:
-        _emit_error(json_mode, exc)
-        raise typer.Exit(_exit_code_for_error(exc)) from None
-    except KeyboardInterrupt:
-        _emit_error(json_mode, ConfigError("已中断"))
-        raise typer.Exit(130) from None
-    except Exception as exc:
-        if os.environ.get("YT_HW_DEBUG"):
-            traceback.print_exc()
-        _emit_error(json_mode, exc)
-        raise typer.Exit(1) from None
-    if code:
-        raise typer.Exit(code)
-
-
-def _echo_json(payload: BaseModel | Sequence[BaseModel] | dict[str, Any]) -> None:
-    if isinstance(payload, BaseModel):
-        typer.echo(payload.model_dump_json(indent=2))
-    elif isinstance(payload, dict):
-        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
-    else:
-        typer.echo(
-            json.dumps(
-                [item.model_dump(mode="json") for item in payload],
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
 
 
 def _short_time(value: object | None) -> str:
@@ -1375,7 +1313,7 @@ def skill_path(
     name: str = typer.Option(
         SKILL_NAME,
         "--name",
-        help=f"内置 skill 名称：{SKILL_NAME} 或 {LIBRARY_SKILL_NAME}",
+        help=(f"内置 skill 名称：{SKILL_NAME}、{LIBRARY_SKILL_NAME} 或 {FREE_SKILL_NAME}"),
     ),
     json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
 ) -> None:
@@ -1401,7 +1339,7 @@ def skill_export(
     name: str = typer.Option(
         SKILL_NAME,
         "--name",
-        help=f"内置 skill 名称：{SKILL_NAME} 或 {LIBRARY_SKILL_NAME}",
+        help=(f"内置 skill 名称：{SKILL_NAME}、{LIBRARY_SKILL_NAME} 或 {FREE_SKILL_NAME}"),
     ),
     json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
 ) -> None:

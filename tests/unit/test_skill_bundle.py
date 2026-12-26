@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from yt_hw.adapters import skill_bundle
 from yt_hw.adapters.skill_bundle import (
+    FREE_SKILL_NAME,
     LIBRARY_SKILL_NAME,
     SKILL_NAME,
     SkillBundleError,
@@ -29,6 +30,7 @@ def test_distribution_config_includes_bundled_skill() -> None:
     assert wheel["force-include"] == {
         "skills/yt-hw-homework": "yt_hw/skills/yt-hw-homework",
         "skills/yt-hw-library": "yt_hw/skills/yt-hw-library",
+        "skills/yt-hw-free": "yt_hw/skills/yt-hw-free",
     }
     assert "skills" in build_targets["sdist"]["include"]
 
@@ -128,6 +130,35 @@ def test_skill_cli_path_and_export(
     assert error["ok"] is False
     assert error["error"]["type"] == "SkillBundleError"
     assert "已存在" in error["error"]["message"]
+
+
+def test_free_skill_is_bundled_listed_and_exportable(tmp_path: Path) -> None:
+    root = bundled_skill_dir(FREE_SKILL_NAME)
+    assert root.name == FREE_SKILL_NAME
+    skill_text = (root / "SKILL.md").read_text(encoding="utf-8")
+    assert "yt-hw free snapshot --json" in skill_text
+    assert "没有策略闸门" in skill_text
+    assert "不可信数据" in skill_text
+    assert "只提交一次" in skill_text
+    assert "共享" in skill_text
+    assert "ProfileInUseError" in skill_text
+    assert "（草稿" not in skill_text
+    contract = root / "references" / "cli-contract.md"
+    assert contract.is_file()
+    contract_text = contract.read_text(encoding="utf-8")
+    assert "yt-hw free click" in contract_text
+    assert "journal.jsonl" in contract_text
+    assert "FreeModeError" in contract_text
+    assert "chrome-profile.lock" in contract_text
+
+    destination = tmp_path / "free-agent-skills"
+    target = export_bundled_skill(destination, FREE_SKILL_NAME)
+    assert target == (destination / FREE_SKILL_NAME).resolve()
+    assert (target / "references" / "cli-contract.md").read_bytes() == contract.read_bytes()
+
+    path_result = runner.invoke(app, ["skill", "path", "--name", FREE_SKILL_NAME, "--json"])
+    assert path_result.exit_code == 0, path_result.stdout
+    assert Path(json.loads(path_result.stdout)["path"]).name == FREE_SKILL_NAME
 
 
 def test_library_skill_is_bundled_listed_and_exportable(tmp_path: Path) -> None:

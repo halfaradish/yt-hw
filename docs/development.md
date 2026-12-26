@@ -90,7 +90,20 @@ skills/yt-hw-library/     只读资料库 skill（同步→复习/提取/检索/
 - CLI 面向用户的说明保持中文；JSON 键、枚举值、事件名保持英文。
 - `questions --json`、`--solver agent` 的字段、错误语义与 `skills/yt-hw-homework/`
   中的契约参考必须同步更新；修改 skill 时不要引入新的提交路径或任务存储。
-- skill 的唯一源码在 `skills/yt-hw-homework/` 与 `skills/yt-hw-library/`。
+- skill 的唯一源码在 `skills/yt-hw-homework/`、`skills/yt-hw-library/` 与
+  `skills/yt-hw-free/`。`skills/yt-hw-free/references/cli-contract.md` 描述 `yt-hw free`
+  已实现的信封/字段/限制；改自由模式 CLI 或 driver 时同步该契约、`docs/free-mode.md` 与
+  `docs/architecture.md` §10。自由模式是独立页面执行面：`adapters/free` 与
+  `interfaces/cli/free.py` 不得 import `yt_hw.application` 或 `yt_hw.domain.rules.policy`
+  （import-linter forbidden contract 强制）；它没有策略、确认、attempt 账本或自动对账，
+  不要为了复用流程把默认模式的安全不变量接回来或写进 `state.db`。真实会话/浏览器测试用
+  临时 `YT_HW_HOME`，结束后删除；默认测试只允许本机 Chrome + `page.route`/loopback 夹具，
+  不访问真实平台。
+  默认与自由模式共享 `chrome-profile`，由 `yt_hw.adapters.profile_lock` 的
+  `chrome-profile.lock` 保证同一时刻只有一个 `BrowserSession`：新增任何启动 Chromium
+  persistent context 的路径都必须经过 `BrowserSession.start()`（它负责加锁/释放），不要
+  绕过锁直接 `launch_persistent_context`。锁冲突文案的契约与测试见 ADR 0009、
+  `tests/unit/test_profile_lock.py` 与 `tests/unit/test_browser_session_lock.py`。
   `pyproject.toml` 的 wheel `force-include` 分别打包到 `yt_hw/skills/<name>/`，sdist 也包含
   `skills/`；`skill_bundle.py` 优先读安装包内副本（源码运行回退到仓库目录）。
   因此 wheel 安装的用户可用 `yt-hw skill path [--name <name>]` /
@@ -132,7 +145,9 @@ uv run python scripts/build_outline_index.py --font .\NotoSansSC[wght].ttf
    schema v4 练习字体/图片资源、练习观察快照和主动回忆尝试
 - `blobs/`：内容寻址的作业原文、字体、图片与提交响应；资料库原始响应、传统练习响应、
   练习字体与题干图片、课件原件、整页图/图片
-- `chrome-profile/`：专用浏览器 profile（含登录 Cookie）
+- `chrome-profile/`：默认与自由模式共享的浏览器 profile（含登录 Cookie）
+- `chrome-profile.lock`：共享 profile 的跨进程锁（PID、owner、free 会话 ID、时间、随机 token）
+- `free/`：自由模式状态指针、broker 日志、会话 journal 与截图（默认模式不读取）
 
 这些都属于个人敏感数据，`.gitignore` 只做最低限度防误提交；发布前务必检查
 `git status`，不要 `git add -f` 任何本地数据。
