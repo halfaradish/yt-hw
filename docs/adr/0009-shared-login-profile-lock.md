@@ -39,8 +39,9 @@ localStorage、过期 Cookie 和实验不会影响默认模式。但用户的本
    的锁视为陈旧并清除。Windows 用 `OpenProcess`（查询 + SYNCHRONIZE）+ `WaitForSingleObject`
    判断存活，绝不用 `os.kill(pid, 0)`。
 5. **双向冲突提示。** 锁被活着的进程持有时抛 `ProfileInUseError`（继承
-   `SessionUnavailable`，默认命令退出码 2）。消息按 owner 给出可操作指令：
-   - 被自由模式占用 → “请先运行 `yt-hw free close`，或关闭自由模式 Chrome 窗口后再试”；
+   `SessionUnavailable`，默认命令退出码 2）。消息按 owner 给出可操作指令（措辞随
+   ADR 0010 改为中性的“浏览器”，不再特指 Chrome）：
+   - 被自由模式占用 → “请先运行 `yt-hw free close`，或关闭自由模式浏览器窗口后再试”；
    - 被默认模式占用 → “请等待该命令结束或关闭登录窗口后，再运行 `yt-hw free open`”。
    `free open` 在 `open_free_session` 里先读锁做预检，直接返回 `FreeModeError`（退出码 1）；
    broker 内 `BrowserSession.start()` 再检查一次，覆盖预检与启动之间的竞态。默认命令由

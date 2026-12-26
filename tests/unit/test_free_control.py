@@ -463,3 +463,41 @@ def test_stale_state_is_detected_using_process_liveness(tmp_path: Path) -> None:
     with pytest.raises(FreeModeError, match="已结束"):
         call_free_operation(paths, "snapshot", {})
     assert read_session_state(paths) is None
+
+
+def test_log_tail_does_not_start_mid_utf8_character(tmp_path: Path) -> None:
+    path = tmp_path / "free-broker.log"
+    prefix = b"a" * 1199
+    suffix = b"x" * 1189
+    payload = prefix + "启动失败".encode() + suffix
+    assert len(payload) == 2400
+    path.write_bytes(payload)
+
+    tail = free_client._log_tail(path)
+
+    assert "\ufffd" not in tail
+    assert tail.startswith("动失败")
+
+
+def test_failure_summary_prefers_concise_broker_line(tmp_path: Path) -> None:
+    path = tmp_path / "free-broker.log"
+    path.write_text(
+        "--- free session old requested at 2026-01-01T00:00:00Z ---\n"
+        "Traceback (most recent call last):\n"
+        '  File "broker.py", line 51, in run_broker\n'
+        "[yt-hw free] session old failed: RuntimeError: old failure\n"
+        "--- free session new requested at 2026-01-01T00:01:00Z ---\n"
+        "Traceback (most recent call last):\n"
+        '  File "broker.py", line 51, in run_broker\n'
+        "[yt-hw free] session new failed: "
+        "BrowserResolutionError: 无法启动专用浏览器会话；已设置 YT_HW_BROWSER_CHANNEL=chrome。\n",
+        encoding="utf-8",
+    )
+
+    summary = free_client._failure_summary(path, "new")
+
+    assert summary == (
+        "BrowserResolutionError: 无法启动专用浏览器会话；已设置 YT_HW_BROWSER_CHANNEL=chrome。"
+    )
+    assert "Traceback" not in summary
+    assert "old failure" not in summary

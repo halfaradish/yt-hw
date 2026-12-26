@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -52,9 +53,15 @@ def browser_page(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Pag
     browser: Browser | None = None
     try:
         try:
-            browser = playwright.chromium.launch(headless=True, channel="chrome")
-        except Exception as exc:  # no local Chrome: keep the suite offline-safe
-            pytest.skip(f"需要本机 Chrome 才能运行自由模式浏览器夹具测试：{exc}")
+            browser = playwright.chromium.launch(headless=True)
+        except Exception as bundled_exc:
+            try:
+                browser = playwright.chromium.launch(headless=True, channel="chrome")
+            except Exception as exc:  # no Chromium/Chrome: keep the suite offline-safe
+                pytest.skip(
+                    "需要本机 Chromium 或 Chrome 才能运行自由模式浏览器夹具测试："
+                    f"{bundled_exc}; {exc}"
+                )
         context = browser.new_context(viewport={"width": 1000, "height": 700})
         page = context.new_page()
         session_dir = tmp_path_factory.mktemp("free-driver-session")
@@ -122,9 +129,11 @@ def test_fill_click_press_and_wait_round_trip(browser_page: tuple[Page, Path]) -
     name_input = _element(driver.snapshot(), role="textbox", name="姓名")
     name_ref = str(name_input["ref"])
     driver.fill(name_ref, "小明")
-    assert _element(driver.snapshot(), role="textbox", name="姓名")["value"] == "小明"
+    after_fill = driver.snapshot()
+    assert _element(after_fill, role="textbox", name="姓名")["value"] == "小明"
 
-    driver.type_text(name_ref, "!")
+    fresh_name = _element(after_fill, role="textbox", name="姓名")
+    driver.type_text(str(fresh_name["ref"]), "!")
     after_type = _element(driver.snapshot(), role="textbox", name="姓名")
     assert "!" in str(after_type["value"])
 
@@ -134,7 +143,7 @@ def test_fill_click_press_and_wait_round_trip(browser_page: tuple[Page, Path]) -
     assert page.title() == "Done"
     wait_result = driver.wait(text="clicked", timeout_ms=2000)
     assert wait_result["condition"] == "text"
-    assert driver.evaluate("document.getElementById('out').innerText") == {"result": "clicked"}
+    assert driver.evaluate("document.getElementById('out').innerText")["result"] == "clicked"
 
     page.set_content(_FIXTURE)
     driver.fill(str(_element(driver.snapshot(), role="textbox", name="姓名")["ref"]), "小明")
@@ -185,7 +194,7 @@ def test_scroll_moves_page_and_eval_returns_json(browser_page: tuple[Page, Path]
     page, session_dir = browser_page
     page.set_content(_FIXTURE)
     driver = _driver(page, session_dir)
-    assert driver.evaluate("window.scrollY") == {"result": 0}
+    assert driver.evaluate("window.scrollY")["result"] == 0
 
     driver.scroll(direction="down", amount=300)
     page.wait_for_timeout(100)
@@ -193,8 +202,9 @@ def test_scroll_moves_page_and_eval_returns_json(browser_page: tuple[Page, Path]
     assert isinstance(scrolled["result"], (int, float))
     assert scrolled["result"] > 0
     driver.evaluate("window.scrollTo(0, 0)")
-    assert driver.evaluate("({answer: 42, list: [1, 2, 3]})") == {
-        "result": {"answer": 42, "list": [1, 2, 3]}
+    assert driver.evaluate("({answer: 42, list: [1, 2, 3]})")["result"] == {
+        "answer": 42,
+        "list": [1, 2, 3],
     }
 
 
@@ -358,25 +368,24 @@ def test_snapshot_labels_pointer_cards_and_tabs(browser_page: tuple[Page, Path])
     assert sum("操作系统" in element["name"] for element in elements) == 1
 
     driver.click(ref=str(assembly["ref"]))
-    assert driver.evaluate("document.getElementById('out').innerText") == {
-        "result": "selected:汇编程序设计"
-    }
+    assert (
+        driver.evaluate("document.getElementById('out').innerText")["result"]
+        == "selected:汇编程序设计"
+    )
     driver.click(ref=str(data_structure["ref"]))
-    assert driver.evaluate("document.getElementById('out').innerText") == {
-        "result": "selected:数据结构"
-    }
+    assert (
+        driver.evaluate("document.getElementById('out').innerText")["result"] == "selected:数据结构"
+    )
     driver.click(ref=str(plain_button["ref"]))
-    assert driver.evaluate("document.getElementById('out').innerText") == {"result": "plain:概率论"}
+    assert driver.evaluate("document.getElementById('out').innerText")["result"] == "plain:概率论"
     driver.click(ref=str(os_card["ref"]))
-    assert driver.evaluate("document.getElementById('out').innerText") == {
-        "result": "selected:操作系统"
-    }
+    assert (
+        driver.evaluate("document.getElementById('out').innerText")["result"] == "selected:操作系统"
+    )
     driver.click(ref=str(menu["ref"]))
-    assert driver.evaluate("document.getElementById('out').innerText") == {
-        "result": "menu:操作系统"
-    }
+    assert driver.evaluate("document.getElementById('out').innerText")["result"] == "menu:操作系统"
     driver.click(ref=str(notice["ref"]))
-    assert driver.evaluate("document.getElementById('tab-out').innerText") == {"result": "公告"}
+    assert driver.evaluate("document.getElementById('tab-out').innerText")["result"] == "公告"
 
     after = driver.snapshot()
     assert _element(after, role="clickable", name="公告").get("selected") is True
@@ -415,12 +424,18 @@ def test_snapshot_selector_grep_and_limits(browser_page: tuple[Page, Path]) -> N
     assert "暂无公告" not in scoped["text"]
     assert [element["name"] for element in scoped["elements"]] == ["查看详情"]
     assert scoped["filters"]["selector"] == "#grades"
-    assert driver.evaluate(
-        "document.querySelector('.notice-action').hasAttribute('data-yt-hw-free-ref')"
-    ) == {"result": False}
-    assert driver.evaluate(
-        "document.querySelector('.grade-action').hasAttribute('data-yt-hw-free-ref')"
-    ) == {"result": True}
+    assert (
+        driver.evaluate(
+            "document.querySelector('.notice-action').hasAttribute('data-yt-hw-free-ref')"
+        )["result"]
+        is False
+    )
+    assert (
+        driver.evaluate(
+            "document.querySelector('.grade-action').hasAttribute('data-yt-hw-free-ref')"
+        )["result"]
+        is True
+    )
     only_root = driver.snapshot(selector="button.grade-action")
     assert [element["name"] for element in only_root["elements"]] == ["查看详情"]
     assert only_root["text"] == "查看详情"
@@ -451,9 +466,12 @@ def test_snapshot_selector_grep_and_limits(browser_page: tuple[Page, Path]) -> N
     few = driver.snapshot(max_elements=1)
     assert [element["name"] for element in few["elements"]] == ["查看详情"]
     assert few["elements_truncated"] is True
-    assert driver.evaluate(
-        "document.querySelector('.notice-action').hasAttribute('data-yt-hw-free-ref')"
-    ) == {"result": False}
+    assert (
+        driver.evaluate(
+            "document.querySelector('.notice-action').hasAttribute('data-yt-hw-free-ref')"
+        )["result"]
+        is False
+    )
     two = driver.snapshot(max_elements=2)
     assert len(two["elements"]) == 2
     assert two["elements_truncated"] is False
@@ -583,9 +601,10 @@ def test_frames_switch_snapshot_and_ref_actions(browser_page: tuple[Page, Path])
     assert "帧内正文" in inner["text"]
     inner_button = _element(inner, role="button", name="帧内按钮")
     driver.click(ref=str(inner_button["ref"]))
-    assert driver.evaluate("document.getElementById('inner').textContent") == {
-        "result": "clicked-in-frame"
-    }
+    assert (
+        driver.evaluate("document.getElementById('inner').textContent")["result"]
+        == "clicked-in-frame"
+    )
     field = _element(driver.snapshot(), role="textbox", name="帧内输入")
     driver.fill(str(field["ref"]), "内层输入")
     assert _element(driver.snapshot(), role="textbox", name="帧内输入").get("value") == "内层输入"
@@ -714,7 +733,7 @@ def test_click_detects_new_tab_and_tab_switch_round_trip(
         assert switched["switched"] is True
         assert switched["tab_id"] == "t2"
         assert switched["url"] == "about:blank"
-        assert driver.evaluate("document.title = '公告'") == {"result": "公告"}
+        assert driver.evaluate("document.title = '公告'")["result"] == "公告"
         new_tab_snapshot = driver.snapshot()
         assert new_tab_snapshot["tab_id"] == "t2"
         assert new_tab_snapshot["frame_id"] == "f0"
@@ -736,3 +755,215 @@ def test_click_detects_new_tab_and_tab_switch_round_trip(
         for extra in page.context.pages:
             if extra is not page:
                 extra.close()
+
+
+def test_stale_refs_fail_fast_after_navigation_and_resnapshot(
+    browser_page: tuple[Page, Path],
+) -> None:
+    page, session_dir = browser_page
+    lesson_url = "https://free.test.invalid/lesson-stale"
+
+    def route_handler(route: Any) -> None:
+        route.fulfill(
+            status=200,
+            content_type="text/html; charset=utf-8",
+            body="<html><head><title>第二页</title></head><body>"
+            "<h1>第二页</h1><button onclick=\"this.textContent='已完成'\">继续</button>"
+            "</body></html>",
+        )
+
+    page.route(lesson_url, route_handler)
+    try:
+        page.set_content(
+            "<!doctype html><html><head><title>第一页</title></head><body>"
+            "<h1>第一页</h1>"
+            f"<a id='go' href='{lesson_url}'>进入课程</a>"
+            "<button id='old'>旧按钮</button>"
+            "</body></html>"
+        )
+        driver = _driver(page, session_dir)
+        first = driver.snapshot()
+        link = _element(first, role="link", name="进入课程")
+        old_button = _element(first, role="button", name="旧按钮")
+
+        result = driver.click(ref=str(link["ref"]))
+        assert result["navigated"] is True
+        assert result["page_changed"] is True
+        assert result["url_before"] != result["url_after"]
+        assert result["url_after"] == lesson_url
+        assert "页面已变化" in str(result["refs_hint"])
+
+        started = time.monotonic()
+        with pytest.raises(FreeModeError, match="页面已变化"):
+            driver.click(ref=str(link["ref"]))
+        assert time.monotonic() - started < 1.0
+        started = time.monotonic()
+        with pytest.raises(FreeModeError, match="页面已变化"):
+            driver.click(ref=str(old_button["ref"]))
+        assert time.monotonic() - started < 1.0
+        started = time.monotonic()
+        with pytest.raises(FreeModeError, match="不存在或已失效"):
+            driver.click(ref="e999")
+        assert time.monotonic() - started < 1.0
+
+        second = driver.snapshot()
+        assert second["url"] == lesson_url
+        assert second["frame_id"] == "f0"
+        cont = _element(second, role="button", name="继续")
+        page.evaluate("document.querySelector('button').remove()")
+        started = time.monotonic()
+        with pytest.raises(FreeModeError, match="不存在或已失效"):
+            driver.click(ref=str(cont["ref"]))
+        assert time.monotonic() - started < 1.0
+
+        page.set_content(
+            "<!doctype html><html><body><button id='fresh'>新按钮</button></body></html>"
+        )
+        driver.snapshot()
+        started = time.monotonic()
+        with pytest.raises(FreeModeError, match="不在当前快照"):
+            driver.click(ref=str(cont["ref"]))
+        assert time.monotonic() - started < 1.0
+    finally:
+        page.unroute(lesson_url)
+
+
+def test_click_text_clicks_cards_and_rejects_plain_or_disabled_text(
+    browser_page: tuple[Page, Path],
+) -> None:
+    page, session_dir = browser_page
+    page.set_content(
+        "<!doctype html><html><head><title>卡片页</title>"
+        "<style>.lesson-cardS{padding:12px;border:1px solid #ddd;margin:8px 0}</style>"
+        "</head><body>"
+        "<div class='lesson-cardS'><div class='lesson-title'>离散数学</div></div>"
+        "<p id='plain'>仅文本段落内容</p>"
+        "<button id='disabled' disabled>禁用按钮</button>"
+        "<div id='out'>未点击</div>"
+        "<script>"
+        "document.querySelector('.lesson-cardS').addEventListener('click', () => {"
+        "  document.getElementById('out').innerText = 'card:离散数学';"
+        "});"
+        "</script>"
+        "</body></html>"
+    )
+    driver = _driver(page, session_dir)
+
+    hit = driver.snapshot(grep="离散数学")
+    card_hits = [entry for entry in hit["text_hits"] if entry["text"] == "离散数学"]
+    assert card_hits
+    assert any(entry["clickable"] is True and entry["ref"] for entry in card_hits)
+    assert "click --text" in hit["grep_hint"]
+
+    plain = driver.snapshot(grep="仅文本段落内容")
+    assert plain["text_hits"] == [{"text": "仅文本段落内容", "clickable": False, "ref": None}]
+    assert "不可点击" in plain["grep_hint"]
+    assert "shot" in plain["grep_hint"]
+
+    clicked = driver.click(text="离散数学")
+    assert clicked["clicked"] is True
+    assert clicked["text"] == "离散数学"
+    assert clicked["navigated"] is False
+    assert clicked["page_changed"] is False
+    assert clicked["url_before"] == clicked["url_after"]
+    assert page.evaluate("document.getElementById('out').innerText") == "card:离散数学"
+
+    started = time.monotonic()
+    with pytest.raises(FreeModeError, match="不可点击") as plain_error:
+        driver.click(text="仅文本段落内容")
+    assert "shot" in str(plain_error.value)
+    assert "坐标" in str(plain_error.value)
+    assert time.monotonic() - started < 1.0
+    assert page.evaluate("document.getElementById('out').innerText") == "card:离散数学"
+
+    with pytest.raises(FreeModeError, match="disabled"):
+        driver.click(text="禁用按钮")
+    with pytest.raises(FreeModeError, match="未找到文本"):
+        driver.click(text="根本不存在的文本")
+    with pytest.raises(FreeModeError, match="不能为空"):
+        driver.click(text="   ")
+
+
+def test_snapshot_ready_loading_wait_and_canvas_hints(
+    browser_page: tuple[Page, Path],
+) -> None:
+    page, session_dir = browser_page
+    page.set_content(
+        "<!doctype html><html><head><title>加载页</title></head><body>"
+        "<div id='loading-overlay' class='loading-overlay' "
+        "style='position:fixed;inset:0'>加载中</div>"
+        "<h1>加载完成后可见</h1>"
+        "<script>setTimeout(() => {"
+        "  const el = document.getElementById('loading-overlay');"
+        "  if (el) el.remove();"
+        "}, 400);</script>"
+        "</body></html>"
+    )
+    driver = _driver(page, session_dir)
+    loading = driver.snapshot()
+    assert loading["ready"] is False
+    assert loading["loading"] is True
+    assert loading["ready_state"] in {"complete", "loading"}
+    assert "wait --ready" in loading["ready_hint"]
+    assert loading["canvas_detected"] is False
+    assert loading["canvas_count"] == 0
+    assert "canvas_hint" not in loading
+
+    waited = driver.wait(ready=True, timeout_ms=5000)
+    assert waited["waited"] is True
+    assert waited["condition"] == "ready"
+    ready = driver.snapshot()
+    assert ready["ready"] is True
+    assert ready["loading"] is False
+    assert "ready_hint" not in ready
+
+    page.set_content(
+        "<!doctype html><html><head><title>画布页</title></head><body>"
+        "<canvas id='graph' width='240' height='120'></canvas>"
+        "<button>查看图谱</button></body></html>"
+    )
+    canvas = driver.snapshot()
+    assert canvas["ready"] is True
+    assert canvas["canvas_detected"] is True
+    assert canvas["canvas_count"] == 1
+    assert "shot" in canvas["canvas_hint"]
+    assert "画布" in canvas["canvas_hint"]
+
+
+def test_nested_frames_report_depth_and_switch_by_name_or_url(
+    browser_page: tuple[Page, Path],
+) -> None:
+    page, session_dir = browser_page
+    page.set_content(
+        "<!doctype html><html><head><title>嵌套框架</title></head><body>"
+        "<h1>外层</h1>"
+        "<iframe name='outer-frame' srcdoc=\"<body><p>外层内嵌</p>"
+        "<iframe name='inner-frame' srcdoc='<body><button>深层按钮</button></body>'>"
+        '</iframe></body>"></iframe>'
+        "</body></html>"
+    )
+    driver = _driver(page, session_dir)
+    listing = driver.frames()
+    assert listing["active_frame_id"] == "f0"
+    entries = {entry["name"] or "main": entry for entry in listing["frames"]}
+    assert entries["main"]["depth"] == 0
+    assert entries["outer-frame"]["depth"] == 1
+    assert entries["outer-frame"]["parent_frame_id"] == entries["main"]["frame_id"]
+    assert entries["inner-frame"]["depth"] == 2
+    assert entries["inner-frame"]["parent_frame_id"] == entries["outer-frame"]["frame_id"]
+
+    switched = driver.switch_frame("inner-frame")
+    assert switched["frame_id"] == entries["inner-frame"]["frame_id"]
+    inner = driver.snapshot()
+    assert inner["frame_id"] == entries["inner-frame"]["frame_id"]
+    _element(inner, role="button", name="深层按钮")
+
+    with pytest.raises(FreeModeError, match="多个 frame"):
+        driver.switch_frame("about:srcdoc")
+
+    outer = driver.switch_frame("outer-frame")
+    assert outer["frame_id"] == entries["outer-frame"]["frame_id"]
+    assert "外层内嵌" in driver.snapshot()["text"]
+    with pytest.raises(FreeModeError, match="找不到 frame"):
+        driver.switch_frame("missing-frame")
+    assert driver.switch_frame("f0")["frame_id"] == "f0"

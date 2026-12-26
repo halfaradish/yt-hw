@@ -35,6 +35,8 @@ free_app = typer.Typer(
 
 _JSON_HELP = "输出 JSON"
 
+_FOLLOW_UP_HINTS = ("new_tabs_hint", "refs_hint", "frame_reset_hint", "frames_hint")
+
 
 def _perform(
     op: str,
@@ -47,6 +49,10 @@ def _perform(
         echo_json(result)
     else:
         human(result)
+        for key in _FOLLOW_UP_HINTS:
+            hint = result.get(key)
+            if isinstance(hint, str) and hint.strip():
+                typer.echo(hint)
     return 0
 
 
@@ -56,7 +62,7 @@ def _drop_none(args: dict[str, Any]) -> dict[str, Any]:
 
 @free_app.command("open")
 def free_open(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
-    """启动可见 Chrome 自由模式会话（复用默认登录 profile，受跨进程锁保护）。"""
+    """启动可见浏览器窗口的自由模式会话（复用默认登录 profile，受跨进程锁保护）。"""
 
     def action() -> int:
         result = open_free_session(load_config())
@@ -65,7 +71,7 @@ def free_open(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) 
         elif result.get("already_open"):
             typer.echo(f"自由模式会话已在运行：{result.get('session_id')}")
         else:
-            typer.echo(f"已打开自由模式 Chrome 会话：{result.get('session_id')}")
+            typer.echo(f"已打开自由模式可见浏览器会话：{result.get('session_id')}")
             typer.echo("若尚未登录，请在该窗口内本人扫码；本工具不处理验证码。")
             typer.echo("自由模式没有策略闸门与自动对账；提交由你授权，后果由你负责。")
         return 0
@@ -75,7 +81,7 @@ def free_open(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) 
 
 @free_app.command("close")
 def free_close(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
-    """关闭自由模式会话及其可见 Chrome 窗口。"""
+    """关闭自由模式会话及其可见浏览器窗口。"""
 
     def action() -> int:
         result = close_free_session(load_config().paths)
@@ -246,6 +252,17 @@ def free_snapshot(
         if isinstance(result.get("grep_matches"), int):
             typer.echo(f"grep 匹配行: {result['grep_matches']}")
         typer.echo(f"URL: {result.get('url', '')}")
+        if result.get("ready") is False or result.get("loading"):
+            typer.echo(
+                f"页面状态: {result.get('ready_state', 'loading')}"
+                f"（加载中: {bool(result.get('loading'))}）"
+            )
+            if result.get("ready_hint"):
+                typer.echo(str(result["ready_hint"]))
+        if result.get("canvas_detected"):
+            typer.echo(f"画布: 检测到 {result.get('canvas_count', 0)} 个 canvas")
+            if result.get("canvas_hint"):
+                typer.echo(str(result["canvas_hint"]))
         if result.get("frame_id") and (
             result.get("frame_id") != "f0" or int(result.get("frame_count") or 1) > 1
         ):
@@ -263,6 +280,19 @@ def free_snapshot(
         if isinstance(text, str) and text:
             typer.echo("--- 文本 ---")
             typer.echo(text)
+        text_hits = result.get("text_hits")
+        if isinstance(text_hits, list) and text_hits:
+            typer.echo("--- 文本匹配 ---")
+            for hit in text_hits:
+                if not isinstance(hit, dict):
+                    continue
+                if hit.get("clickable"):
+                    marker = f"可点击（{hit.get('ref') or '卡片'}）"
+                else:
+                    marker = "不可点击（仅文本）"
+                typer.echo(f"  [{marker}] {hit.get('text', '')}")
+        if result.get("grep_hint"):
+            typer.echo(str(result["grep_hint"]))
         elements = result.get("elements")
         if isinstance(elements, list) and elements:
             typer.echo("--- 元素 ---")
@@ -320,23 +350,30 @@ def free_shot(
 @free_app.command("click")
 def free_click(
     ref: str | None = typer.Option(None, "--ref", help="snapshot 返回的元素引用，如 e3"),
+    text: str | None = typer.Option(
+        None,
+        "--text",
+        help="按可见文本点击可点击元素/卡片；匹配到的只是不可点击文本时会报错",
+    ),
     x: int | None = typer.Option(None, "--x", help="坐标点击的横坐标"),
     y: int | None = typer.Option(None, "--y", help="坐标点击的纵坐标"),
     button: str = typer.Option("left", "--button", help="left、right 或 middle"),
     count: int = typer.Option(1, "--count", min=1, max=3, help="点击次数（1–3）"),
     json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
 ) -> None:
-    """点击页面元素（--ref）或坐标（--x、--y）。"""
+    """点击页面元素（--ref）、按文本（--text）或坐标（--x、--y）。"""
 
     def render(result: dict[str, Any]) -> None:
-        if result.get("ref"):
+        if result.get("text"):
+            target = f"文本「{result['text']}」"
+        elif result.get("ref"):
             target = f"元素 {result['ref']}"
         else:
             target = f"坐标 ({result.get('x')}, {result.get('y')})"
         typer.echo(f"已发送点击：{target}。请再用 snapshot 确认页面结果。")
 
     def action() -> int:
-        args = _drop_none({"ref": ref, "x": x, "y": y})
+        args = _drop_none({"ref": ref, "text": text, "x": x, "y": y})
         args["button"] = button
         args["count"] = count
         return _perform("click", args, json_mode, render)
@@ -420,6 +457,9 @@ def free_scroll(
 
 @free_app.command("wait")
 def free_wait(
+    ready: bool = typer.Option(
+        False, "--ready", help="等到页面加载就绪（document.readyState 完成且无加载遮罩）"
+    ),
     text: str | None = typer.Option(None, "--text", help="等到可见文本包含该子串"),
     selector: str | None = typer.Option(None, "--selector", help="等到 CSS 选择器可见"),
     url: str | None = typer.Option(None, "--url", help="等到当前 URL 包含该子串"),
@@ -429,14 +469,20 @@ def free_wait(
     ),
     json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
 ) -> None:
-    """等待页面条件（--text / --selector / --url）或固定时间（--ms），四选一。"""
+    """等待页面就绪（--ready）、条件（--text / --selector / --url）或固定时间（--ms）。"""
 
     def render(result: dict[str, Any]) -> None:
-        typer.echo(f"等待完成（{result.get('condition')}）。请再用 snapshot 确认页面。")
+        if result.get("condition") == "ready":
+            typer.echo(
+                f"页面已就绪（{result.get('ready_state', 'complete')}）。请再用 snapshot 确认页面。"
+            )
+        else:
+            typer.echo(f"等待完成（{result.get('condition')}）。请再用 snapshot 确认页面。")
 
     def action() -> int:
         args = _drop_none(
             {
+                "ready": True if ready else None,
                 "text": text,
                 "selector": selector,
                 "url": url,

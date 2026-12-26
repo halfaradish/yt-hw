@@ -102,11 +102,20 @@ class FakeDriver:
         y: int | None = None,
         button: str = "left",
         count: int = 1,
+        text: str | None = None,
     ) -> dict[str, Any]:
-        self._record("click", ref=ref, x=x, y=y, button=button, count=count)
-        result: dict[str, Any] = (
-            {"clicked": True, "ref": ref} if ref is not None else {"clicked": True, "x": x, "y": y}
-        )
+        self._record("click", ref=ref, text=text, x=x, y=y, button=button, count=count)
+        if text is not None:
+            result: dict[str, Any] = {
+                "clicked": True,
+                "text": text,
+                "target_name": text,
+                "target_role": "clickable",
+            }
+        elif ref is not None:
+            result = {"clicked": True, "ref": ref}
+        else:
+            result = {"clicked": True, "x": x, "y": y}
         if self.frame_reset:
             result["frame_reset"] = True
             self.frame_reset = False
@@ -135,9 +144,26 @@ class FakeDriver:
         selector: str | None = None,
         url: str | None = None,
         ms: int | None = None,
+        ready: bool | None = None,
         timeout_ms: int | None = None,
     ) -> dict[str, Any]:
-        self._record("wait", text=text, selector=selector, url=url, ms=ms, timeout_ms=timeout_ms)
+        self._record(
+            "wait",
+            text=text,
+            selector=selector,
+            url=url,
+            ms=ms,
+            ready=ready,
+            timeout_ms=timeout_ms,
+        )
+        if ready is True:
+            return {
+                "waited": True,
+                "condition": "ready",
+                "matched": True,
+                "ready": True,
+                "ready_state": "complete",
+            }
         return {"waited": True, "condition": "text", "text_length": len(text or "")}
 
     def goto(self, url: str) -> dict[str, Any]:
@@ -322,15 +348,18 @@ def test_dispatch_routes_every_primitive_to_driver(tmp_path: Path) -> None:
     assert ops.dispatch("shot", {"full_page": True})["ok"] is True
     assert ops.dispatch("click", {"ref": "e2", "button": "right", "count": 2})["ok"] is True
     assert ops.dispatch("click", {"x": 10, "y": 20})["ok"] is True
+    assert ops.dispatch("click", {"text": "查看课程公告"})["ok"] is True
     assert ops.dispatch("fill", {"ref": "e2", "text": "答"})["ok"] is True
     assert ops.dispatch("type", {"ref": "e2", "text": "题"})["ok"] is True
     assert ops.dispatch("press", {"key": "Enter", "ref": "e2"})["ok"] is True
     assert ops.dispatch("scroll", {"direction": "down", "amount": 300})["ok"] is True
     assert ops.dispatch("wait", {"text": "完成", "timeout_ms": 5000})["ok"] is True
+    assert ops.dispatch("wait", {"ready": True, "timeout_ms": 5000})["ok"] is True
     assert ops.dispatch("goto", {"url": "https://example.invalid/next"})["ok"] is True
     assert ops.dispatch("eval", {"script": "1 + 1"})["ok"] is True
     assert [call[0] for call in driver.calls] == [
         "shot",
+        "click",
         "click",
         "click",
         "fill",
@@ -338,13 +367,16 @@ def test_dispatch_routes_every_primitive_to_driver(tmp_path: Path) -> None:
         "press",
         "scroll",
         "wait",
+        "wait",
         "goto",
         "eval",
     ]
     assert driver.calls[0] == ("shot", {"full_page": True})
     assert driver.calls[1][1]["button"] == "right"
     assert driver.calls[1][1]["count"] == 2
-    assert driver.calls[8] == ("goto", {"url": "https://example.invalid/next"})
+    assert driver.calls[3][1]["text"] == "查看课程公告"
+    assert driver.calls[9][1]["ready"] is True
+    assert driver.calls[10] == ("goto", {"url": "https://example.invalid/next"})
 
 
 def test_dispatch_routes_tabs_and_frames_and_requires_ids(tmp_path: Path) -> None:
@@ -447,6 +479,8 @@ def test_dispatch_forwards_snapshot_filters_without_journaling_patterns(
     assert ops.dispatch("snapshot", {"grep": 7})["ok"] is False
     assert ops.dispatch("snapshot", {"max_chars": "500"})["ok"] is False
     assert ops.dispatch("snapshot", {"max_elements": True})["ok"] is False
+    assert ops.dispatch("click", {"text": 7})["ok"] is False
+    assert ops.dispatch("wait", {"ready": "yes"})["ok"] is False
 
 
 def test_dispatch_surfaces_attention_and_frame_reset_hints(tmp_path: Path) -> None:

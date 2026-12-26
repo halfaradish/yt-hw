@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>自由模式夹具首页</title>
+  <style>
+    body { font-family: sans-serif; margin: 16px; }
+    .lesson-cardS { width: 260px; padding: 12px; border: 1px solid #999; }
+    .notice-item { width: 240px; padding: 8px; border: 1px solid #bbb; margin-top: 8px; }
+    iframe { border: 1px solid #ccc; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1 id="page-heading">自由模式夹具</h1>
+  <div class="lesson-cardS" id="card-lesson">
+    <div class="lesson-title">第 1 章 函数与极限</div>
+    <div class="lesson-meta">共 4 节</div>
+  </div>
+  <p id="plain-note">本章重点：极限的定义与性质</p>
+  <div class="notice-item" id="notice-panel">
+    <span id="clickable-text">查看课程公告</span>
+  </div>
+  <div id="status" aria-live="polite"></div>
+  <p>
+    <a id="nav-link" href="/lesson.html">进入课程</a>
+    <button id="nav-button" type="button">打开课程详情</button>
+    <a id="new-tab-link" href="/newtab.html" target="_blank" rel="noopener">在新标签页打开公告</a>
+  </p>
+  <iframe id="lesson-frame" name="lessonFrame" title="课件内嵌页"
+          src="/iframe_inner.html" width="460" height="240"></iframe>
+  <script>
+    document.getElementById('card-lesson').addEventListener('click', function () {
+      window.location.href = '/lesson.html';
+    });
+    document.getElementById('notice-panel').addEventListener('click', function () {
+      document.getElementById('status').textContent = '已点击：查看课程公告';
+    });
+    document.getElementById('nav-button').addEventListener('click', function () {
+      window.location.href = '/lesson.html';
+    });
+  </script>
+</body>
+</html>

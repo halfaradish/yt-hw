@@ -88,7 +88,7 @@ def test_acquire_inspect_conflict_and_release(tmp_path: Path) -> None:
             acquire_profile_lock(profile_dir, owner="default")
         assert "sid-123" in str(exc_info.value)
         assert "yt-hw free close" in str(exc_info.value)
-        assert "自由模式 Chrome 窗口" in str(exc_info.value)
+        assert "自由模式浏览器窗口" in str(exc_info.value)
     finally:
         free_lock.release()
     assert inspect_profile_lock(profile_dir) is None

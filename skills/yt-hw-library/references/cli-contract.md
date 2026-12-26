@@ -87,7 +87,7 @@ Agent 默认加 `--json`。成功时 stdout 为一个 JSON 对象；失败时为
 
 ## 3. `yt-hw library practice --json [--course <课堂ID>]`
 
-离线。只查本机当前节点范围内已归档的传统练习，不启动 Chrome、不读取答案网络接口。
+离线。只查本机当前节点范围内已归档的传统练习，不启动浏览器、不读取答案网络接口。
 `LibraryPracticeReport`：`classroom_id,exercises[]`。每个 `LibraryExercise`：
 `exercise_key`（`classroom_id:node_id`）、`classroom_id,node_id,exercise_id,sku_id,title,
 raw_sha,problem_count,objective_count,official_key_count,revealed_key_count,

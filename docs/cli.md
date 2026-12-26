@@ -7,8 +7,30 @@
 
 ## 安装与升级
 
-需要 Python 3.12+、[uv](https://docs.astral.sh/uv/) 和 Google Chrome。`yt-hw` 用专用 Chrome
-配置（不是你的日常 profile）保存登录态；使用 Edge 时设置 `YT_HW_BROWSER_CHANNEL=msedge`。
+需要 Python 3.12+ 和 [uv](https://docs.astral.sh/uv/)；支持 Windows、macOS 与 Linux。`yt-hw`
+用专用浏览器配置（`YT_HW_HOME/chrome-profile`，不是你的日常 profile）保存登录态，默认模式
+与自由模式共享这个 profile。
+
+浏览器默认自动选择（`YT_HW_BROWSER_CHANNEL=auto`）：依次尝试本机已安装的 Google Chrome、
+Microsoft Edge、系统 Chromium、Playwright 自带 Chromium；都没有时会给出可执行的安装提示，
+而不只是说缺 Chrome。也可以用 `YT_HW_BROWSER_CHANNEL` 显式指定 `chrome`、`msedge` 或
+`chromium`：显式 `chrome` / `msedge` 只使用对应已安装浏览器，显式 `chromium` 只使用
+Playwright 自带 Chromium（不回退到系统 Chrome/Chromium）。安装 Playwright 自带 Chromium：
+
+```bash
+uv run playwright install chromium    # 在源码目录内；CI 与仓库开发使用
+uvx playwright install chromium       # 全局安装（uv tool / pipx）后
+# Linux 缺系统库时在命令后加 --with-deps（会调用系统包管理器，可能需要 sudo）
+```
+
+`login` 与 `free open` 会打开可见浏览器窗口，需要图形桌面；Linux 下要求 `DISPLAY` 或
+`WAYLAND_DISPLAY` 非空，否则命令会在启动浏览器前给出明确错误。其余网络命令默认无头运行
+（`YT_HW_HEADLESS=true`）；需要调试可见浏览器时设 `YT_HW_HEADLESS=false`。
+
+`YT_HW_HOME` 必须可写。默认是系统用户数据目录：Windows `%LOCALAPPDATA%\yt-hw`、Linux
+`~/.local/share/yt-hw`、macOS `~/Library/Application Support/yt-hw`。目录不可写时命令会立即
+失败并提示用 `YT_HW_HOME` 指向可写目录；`yt-hw doctor --json` 会返回结构化诊断（见
+[环境检查（doctor）](#环境检查doctor)）。
 
 推荐用 uv 安装为全局命令（Agent skill 也使用这条安装路径）：
 
@@ -17,6 +39,10 @@ uv tool install "git+https://github.com/halfaradish/yt-hw.git"
 uv tool update-shell    # 如 yt-hw 尚未进入 PATH；按提示重开终端 / Agent 窗口
 yt-hw --version
 ```
+
+Linux / macOS 终端直接使用同样的命令。若 `uv tool install` 后找不到 `yt-hw`，执行
+`export PATH="$HOME/.local/bin:$PATH"` 或 `uv tool update-shell`，并按提示重开终端 / Agent
+窗口。
 
 之后可以在任意目录直接运行 `yt-hw`，不再依赖仓库目录或 `uv run`。更新：
 
@@ -51,8 +77,8 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 
 | 命令 | 作用 |
 |---|---|
-| `yt-hw login [--timeout 900]` | 打开可见 Chrome，由本人扫码登录；成功后保存专用 profile 并自动关窗。不处理验证码/滑块。 |
-| `yt-hw doctor` | 检查本机数据库、浏览器与登录态；不提交任何内容。 |
+| `yt-hw login [--timeout 900]` | 打开可见浏览器窗口，由本人扫码登录；成功后保存专用 profile 并自动关窗。不处理验证码/滑块。Linux 下需要可见桌面。 |
+| `yt-hw doctor` | 只读检查状态目录可写性、本机数据库、浏览器解析与登录态；不提交任何内容。 |
 | `yt-hw courses` | 列出当前账号可见的课程。 |
 | `yt-hw use <课堂 ID 或唯一课程名片段>` | 选择本机要处理的那门课；只保存配置，不提交。 |
 | `yt-hw plan [--leaf ID ...]` | 只读列出待办作业的题型、每道题状态与剩余次数。 |
@@ -73,7 +99,7 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 | `yt-hw report [--limit N]` | 查看本机账本结果、未决提交与最近提案统计（不联网）。 |
 | `yt-hw skill path [--name ...]` / `yt-hw skill export <skills-dir> [--name ...]` | 查看或导出随安装包分发的 Agent skill；不联网。 |
 | `yt-hw library ...` | 只读课程资料库。完整命令、提取边界与导出结构见 [library.md](library.md)。 |
-| `yt-hw free ...` | **自由模式**（独立执行面）：可见浏览器、通用页面原语与会话记录；没有策略闸门、确认或自动对账，详见 [free-mode.md](free-mode.md)。 |
+| `yt-hw free ...` | **自由模式**（独立执行面）：可见浏览器、通用页面原语与会话记录；没有策略闸门、确认或自动对账，详见 [free-mode.md](free-mode.md)。`free open` 需要可见桌面。 |
 
 以上除 `free` 外都是默认模式。`yt-hw free` 是另一条执行面，不读写默认账本，也不继承上面的
 提交闸门；完整命令、JSON 契约与边界见 [free-mode.md](free-mode.md) 与
@@ -86,6 +112,41 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 `--answers`；`auto` 带 `--answers` 时按 `manual` 处理，否则使用 LLM；`llm` 不接受
 `--answers`。使用 LLM（或没有 `--answers` 的 `auto`）需要设置
 `YT_HW_LLM_API_KEY`、`YT_HW_LLM_BASE_URL`、`YT_HW_LLM_MODEL`。
+
+## 环境检查（doctor）
+
+`yt-hw doctor [--json]` 只读检查本机状态，不提交任何内容：状态目录是否可写、SQLite 是否可
+打开、浏览器解析与启动、登录态（只读 GET userinfo）。状态目录可写时会启动一次无头浏览器
+探测登录态，因此 `doctor` 不是离线命令；未登录、无网络或浏览器不可用时退出码可能是 1 或 2，
+判断结果请看 JSON 字段。
+
+- 退出码：`0` = 数据库、浏览器与登录态都正常；`2` = 数据库与浏览器正常，但登录态无效或
+  不可用；`1` = 状态目录不可写、数据库异常或浏览器不可用。
+- 状态目录不可写时不会启动浏览器，也不会回退到当前目录：普通命令（含 `free open`）返回
+  `{"ok": false, "error": {"type": "ConfigError", ...}}`（退出码 1）；`doctor --json` 仍返回
+  结构化诊断：`state_dir_writable: false`、`state_dir_error` 含路径与 `YT_HW_HOME` 提示，
+  `database_ok`/`browser_ok`/`session_ok` 均为 `false`。
+- `--json` 输出的是诊断对象本身（没有 `ok` 包裹）。已有字段保持不变，新增的浏览器、状态
+  目录、图形显示与锁字段均为只读诊断：
+
+| 字段 | 说明 |
+|---|---|
+| `home` | 实际使用的状态目录（`YT_HW_HOME`） |
+| `state_dir_writable` / `state_dir_error` | 状态目录是否可写；不可写时为含路径与 `YT_HW_HOME` 提示的文本，否则 `null` |
+| `database_ok` / `browser_ok` / `session_ok` / `session_error` | SQLite、浏览器启动、登录态是否正常及会话说明 |
+| `browser_channel_requested` | 配置的通道：`auto`（默认）或 `chrome`/`msedge`/`chromium` |
+| `browser_channel_resolved` | 实际解析到的通道：`chrome`、`msedge`、`chromium`（系统 Chromium 或 Playwright 自带）或 `null` |
+| `browser_executable` / `browser_version` | 解析到的浏览器二进制绝对路径与版本号；未解析、Windows 或版本探测失败时可为 `null` |
+| `playwright_chromium_available` / `playwright_chromium_path` | Playwright 自带 Chromium 是否存在，以及预期路径（未知时为 `null`） |
+| `display` / `wayland_display` | 原始 `DISPLAY` / `WAYLAND_DISPLAY` 环境变量值，未设置为 `null` |
+| `profile_lock` | 当前共享登录 profile 锁的只读快照 `{pid, owner, session_id, started_at}`，无锁时为 `null`（不含 token） |
+| `selected_course` / `pending_confirmations` / `unresolved_attempts` | 已选课程、待人工确认提案数与未决提交数 |
+
+人类可读输出会依次给出状态目录与可写性、SQLite、浏览器是否可用、`请求 <通道>｜解析
+<结果>`、可执行文件与版本、Playwright 自带 Chromium、`DISPLAY`/`WAYLAND_DISPLAY`、profile
+锁、登录态与课程/提案计数；状态目录不可写时还会打印修复建议。`login` 在 Linux 缺少可见
+桌面时以 `SessionUnavailable`（退出码 2）直接失败；`free open` 由 broker 启动失败返回
+`FreeModeError`（退出码 1），错误中包含同一桌面提示与 `free/broker.log` 路径。
 
 ## 主观题：预览、确认与单次提交
 
@@ -285,9 +346,9 @@ attempt** 上重试（最多 8 次）。4xx 明确拒绝记 `not_applied`。没�
 
 | 环境变量 | 默认 | 说明 |
 |---|---|---|
-| `YT_HW_HOME` | 用户数据目录（Windows `%LOCALAPPDATA%\yt-hw`） | 所有本机状态；不要指向仓库目录 |
-| `YT_HW_HEADLESS` | `true` | `false` 时网络命令也用可见 Chrome（调试用）；`login` 始终可见 |
-| `YT_HW_BROWSER_CHANNEL` | `chrome` | Playwright channel，如 `chrome`、`msedge` |
+| `YT_HW_HOME` | 系统用户数据目录（Windows `%LOCALAPPDATA%\yt-hw`、Linux `~/.local/share/yt-hw`、macOS `~/Library/Application Support/yt-hw`） | 所有本机状态；必须可写，不要指向仓库目录；不可写时命令在写入前失败并给出提示 |
+| `YT_HW_HEADLESS` | `true` | `false` 时默认模式的网络命令也用可见浏览器（调试用）；`login` 与 `free open` 始终可见，需要桌面（Linux 下 `DISPLAY` 或 `WAYLAND_DISPLAY`） |
+| `YT_HW_BROWSER_CHANNEL` | `auto` | `auto` 依次尝试已安装 Chrome → Edge → 系统 Chromium → Playwright 自带 Chromium；`chrome`/`msedge` 只用对应已安装浏览器，`chromium` 只用 Playwright 自带 Chromium；无效值直接报错 |
 | `YT_HW_MIN_CONFIDENCE` | `0.75` | 0–1，低于阈值（或缺失）必须人工确认 |
 | `YT_HW_MAX_SUBMISSIONS` | `20` | 每次 `run` 最多发送多少个问题的提交（429 重试不重计） |
 | `YT_HW_LLM_API_KEY` | 无 | 你的 OpenAI-compatible key；不要提交到仓库 |
@@ -335,5 +396,6 @@ Agent skill 的答案文件由 Agent 写到系统临时目录，不属于 `YT_HW
   [提交前重新 GET 与轮廓解码](adr/0002-fresh-get-and-outline-decoding.md)、
   [Agent 窗口与 skill 契约](adr/0003-agent-window-skill-contract.md)、
   [自由模式](adr/0008-free-mode-page-execution-plane.md)、
-  [共享登录 profile 与锁](adr/0009-shared-login-profile-lock.md)
+  [共享登录 profile 与锁](adr/0009-shared-login-profile-lock.md)、
+  [浏览器自动选择与可写状态目录](adr/0010-browser-auto-detection-and-writable-home.md)
 - [CHANGELOG](../CHANGELOG.md)

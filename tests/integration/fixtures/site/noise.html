@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>噪声与重复点击夹具</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  .viewport-noise { width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+  <div class="course-panel viewport-noise">整屏容器不应成为可点击卡片</div>
+  <div class="lesson-card long-card">这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。这是一段超过卡片字数上限的长说明。</div>
+  <div class="lesson-card with-button">
+    <span>卡片容器文本</span>
+    <button id="inner-btn" type="button">卡片内按钮</button>
+  </div>
+  <div class="course-card">
+    外层课程卡片
+    <div class="lesson-tile">内层课节文本</div>
+  </div>
+  <div class="lesson-card pointer-card" style="cursor: pointer;" data-clicks="0">重复检测卡片</div>
+  <div class="plain-js-hook" id="unlabeled-js">未标记的脚本块</div>
+  <div id="js-status">未点击</div>
+  <script>
+    document.querySelector('.pointer-card').addEventListener('click', function () {
+      const next = Number(this.dataset.clicks || '0') + 1;
+      this.dataset.clicks = String(next);
+    });
+    document.getElementById('unlabeled-js').addEventListener('click', function () {
+      document.getElementById('js-status').textContent = '已点击';
+    });
+  </script>
+</body>
+</html>

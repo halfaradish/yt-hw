@@ -70,6 +70,15 @@ def _optional_int(args: Mapping[str, Any], key: str) -> int | None:
     return int(value)
 
 
+def _optional_bool(args: Mapping[str, Any], key: str) -> bool | None:
+    value = args.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        raise FreeModeError(f"参数 {key} 必须是布尔值")
+    return value
+
+
 def _int_or(args: Mapping[str, Any], key: str, default: int) -> int:
     value = _optional_int(args, key)
     return default if value is None else value
@@ -206,6 +215,7 @@ class FreeOperations:
                 y=_optional_int(args, "y"),
                 button=_str_or(args, "button", "left"),
                 count=_int_or(args, "count", 1),
+                text=_optional_str(args, "text"),
             )
         if op == "fill":
             text = _required_str(args, "text")
@@ -230,6 +240,7 @@ class FreeOperations:
                 selector=_optional_str(args, "selector"),
                 url=_optional_str(args, "url"),
                 ms=_optional_int(args, "ms"),
+                ready=_optional_bool(args, "ready"),
                 timeout_ms=_optional_int(args, "timeout_ms"),
             )
         if op == "goto":

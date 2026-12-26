@@ -6,7 +6,8 @@
 项目有两个并列的执行面：**默认模式**（上述 CLI 流程，保证见 §4）与**自由模式**（§10，独立页面
 执行面，不经过 application 层，也不继承 §4 的不变量）。下表「处理范围」「明确不做」均指默认
 模式；自由模式的边界见 §10、[ADR 0008](adr/0008-free-mode-page-execution-plane.md) 与
-[ADR 0009](adr/0009-shared-login-profile-lock.md)。
+[ADR 0009](adr/0009-shared-login-profile-lock.md)；浏览器自动选择、可见桌面前置检查与状态
+目录可写性见 [ADR 0010](adr/0010-browser-auto-detection-and-writable-home.md)。
 
 ## 1. 边界与目标
 
@@ -44,7 +45,8 @@ interfaces -> bootstrap -> adapters -> application -> domain
 
 - `domain`：冻结的值对象、枚举、确定性的答案格式/策略/判分规则。无 I/O、无平台 DTO。
 - `application`：用案例与端口（Protocol）。只协调端口，不 import HTTP/数据库/浏览器。
-- `adapters`：Yuketang 浏览器网关、字体解码、SQLite、文件 blob、人工/LLM 求解器。
+- `adapters`：Yuketang 浏览器网关、浏览器环境解析（`browser_env`：通道/可执行文件/桌面/
+  状态目录可写性）、登录 profile 锁、字体解码、SQLite、文件 blob、人工/LLM 求解器。
 - `bootstrap`：组合根；选择求解器、创建本地数据库并延迟打开浏览器。
 - `interfaces`：Typer CLI；只解析输入和渲染输出，不承载业务规则。
 
@@ -52,6 +54,10 @@ interfaces -> bootstrap -> adapters -> application -> domain
 `yt_hw.application.usecases`。
 
 ## 3. 数据流
+
+所有命令在写任何状态前先确认 `YT_HW_HOME` 可写（ADR 0010）；`login`/`free open` 打开可见
+窗口前在 Linux 检查 `DISPLAY` 或 `WAYLAND_DISPLAY`；浏览器按 `YT_HW_BROWSER_CHANNEL`
+（默认 `auto`）解析，失败时给出可执行的安装/指定提示，不自动下载浏览器。
 
 ```text
 login (headed, human QR)
@@ -79,7 +85,7 @@ login (headed, human QR)
   -> library practice / review           离线列传统练习、分类官方键与个人历史、解码后可读复习
   -> library recall / history            离线主动回忆、评分/调度，以及只追加错题/复习快照
   -> library extract / search / export   离线派生文本、字面检索、导出新目录
-  -> free open (可见 Chrome, 共享 chrome-profile + 锁) + free tabs/frames/...
+  -> free open (可见浏览器, 共享 chrome-profile + 锁) + free tabs/frames/...
                                         显式切换 tab/frame；新页 new_tabs 提示 -> snapshot/shot/click/...
                                         通用页面原语 -> free/sessions/<id>/journal + screenshots
                                         （不读写 state.db，不创建 attempt，无策略/对账）
@@ -125,7 +131,7 @@ login (headed, human QR)
 8. **有限次数。** 每次 run 最多发送 `YT_HW_MAX_SUBMISSIONS` 道题（默认 20）；
    429 重试不新建 attempt；每个用户问题每轮最多一次提交。
 9. **不绕过人机验证。** 检测到安全验证/滑块时返回 `HumanInterventionRequired`，由用户
-   在可见浏览器自行完成；登录也只开可见 Chrome 让本人扫码。
+   在可见浏览器自行完成；登录也只开可见浏览器窗口让本人扫码。
 10. **单部署。** 非 `https://www.yuketang.cn` 的 base URL 抛
     `UnsupportedDeployment`，不会「试一下」。
 11. **外部 Agent 不是旁路。** `questions --json` 只读导出当前 OPEN 客观题；
@@ -369,8 +375,10 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
 
 自由模式让加载了 `yt-hw-free` skill 的 Agent 直接操作页面，用来处理默认模式没有建模的
 实时页面任务。设计决策与边界见 [ADR 0008](adr/0008-free-mode-page-execution-plane.md)，
-登录 profile 共享与锁的修订见 [ADR 0009](adr/0009-shared-login-profile-lock.md)，使用说明
-见 [自由模式](free-mode.md)。它**不是**默认模式的放宽权限版本，也不继承 §4 的任何不变量。
+登录 profile 共享与锁的修订见 [ADR 0009](adr/0009-shared-login-profile-lock.md)，浏览器
+自动选择、可见桌面前置检查与状态目录可写性见
+[ADR 0010](adr/0010-browser-auto-detection-and-writable-home.md)，使用说明见
+[自由模式](free-mode.md)。它**不是**默认模式的放宽权限版本，也不继承 §4 的任何不变量。
 
 - **入口与代码边界**：新命令组 `yt-hw free open|close|status|tabs|tab|frames|frame|snapshot|
   shot|click|fill|type|press|scroll|wait|goto|eval`。实现位于 `yt_hw.adapters.free`（state、
@@ -391,35 +399,59 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   不得在自由窗口退登或切账号（除非用户明确要求）。
 - **会话**：`free open` 生成会话 ID 并拉起独立的本机 broker（`python -m
   yt_hw.adapters.free.broker`，随会话退出；不是常驻守护进程）。broker 在唯一线程里持有
-  Playwright 可见 Chrome（共享 `YT_HW_HOME/chrome-profile`，打开
+  Playwright 可见浏览器（共享 `YT_HW_HOME/chrome-profile`，打开
   `{base_url}/v2/web/index`）和单线程 loopback HTTP 控制服务：`127.0.0.1` 随机端口、每会话
   随机令牌（保存在权限受限的 `free/session.json`，不打印到 stdout）、拒绝带 `Origin` 的
   请求。`free open` 轮询状态指针直到 broker 就绪（不比较 PID：Windows venv launcher 的
   PID 可与 broker 不同）；已有会话则幂等复用。`free status` 通过进程存活 + 短超时状态查询
-  区分「关闭 / 存活但忙」。`free close` 发送 close RPC，等待指针清理。用户直接关闭 Chrome
+  区分「关闭 / 存活但忙」。`free close` 发送 close RPC，等待指针清理。用户直接关闭浏览器
   窗口时 server 循环探测不到存活页面并退出清理。`free open` 的启动失败/超时信息包含
   `free/broker.log` 尾部。
+- **浏览器解析与可见桌面**：`BrowserSession.start()` 通过 `adapters/browser_env.py` 解析
+  `YT_HW_BROWSER_CHANNEL`：`auto` 依次尝试已安装 Chrome、Edge、系统 Chromium 与 Playwright
+  自带 Chromium；`chrome`/`msedge` 只使用对应已安装浏览器；`chromium` 只使用 Playwright
+  自带 Chromium。解析结果与检查路径写入 `doctor` 报告。Linux 下可见启动（`login`、`free
+  open`、`YT_HW_HEADLESS=false`）在启动前要求 `DISPLAY` 或 `WAYLAND_DISPLAY` 非空：
+  `login`/默认命令返回 `SessionUnavailable`（退出码 2），`free open` 由 broker 启动失败返回
+  `FreeModeError`（退出码 1，含桌面提示与 `broker.log` 路径）。不自动安装浏览器。
 - **通用页面原语**：driver 维护当前标签页（`t1`、`t2`…，新页面不自动切换）与当前
   frame（`f0` 主 frame，子 iframe `f1`…）。`free tabs`/`free tab` 列出并切换标签页；
   `free frames`/`free frame` 列出并切换当前标签页的 frame，包含 URL、name、父 frame、
-  `visible`/`in_viewport` 与可访问状态。任一操作首次发现的新标签页在响应中带 `new_tabs`
+  `depth`、`visible`/`in_viewport` 与可访问状态；`free frame` 接受 `fN`、唯一 frame name
+  或唯一 URL 子串（有歧义时报错）。任一操作首次发现的新标签页在响应中带 `new_tabs`
   与 `new_tabs_hint`；`snapshot` 带 `tab_id`/`frame_id`/`frame_url`/`frame_count`，多 frame
   时带 `frames_hint`；`frame_visible`/`frame_in_viewport` 区分可见 iframe 与视口外预加载
   模板。`snapshot` 用当前 frame 内脚本（`adapters/free/snapshot_script.py`）刷新
   `data-yt-hw-free-ref` 引用并返回 URL、标题、可见文本（默认 ≤12000 字符）和可交互元素
   （默认 ≤300 个，密码框不回显）；支持 `--selector` 子树、`--grep` 文本/元素过滤以及更低的
   `--max-chars`/`--max-elements`，响应回显 `filters`，journal 对 selector/grep 只记摘要。
-  候选包含原生/ARIA 控件、带短可见文本的 `cursor:pointer` 容器（`role: clickable`）与带
-  ARIA state 的通用元素；**卡片主体即使含小控件也单独成为可点击引用**，匿名按钮仅在祖先
+  候选包含原生/ARIA 控件、带短可见文本的 `cursor:pointer` 容器（`role: clickable`）、
+  仅靠 class/id 词元识别的非 pointer 回退卡片与带 ARIA state 的通用元素；**pointer 卡片
+  即使含小控件也单独成为可点击引用**，非 pointer 卡片在含可见原生/ARIA 控件或 pointer
+  后代时跳过容器（避免重复并让内部控件拥有自己的名称）、否则命名为整卡文本，嵌套具体
+  卡片折叠为最外层并合并文本，近全屏、>240 字符与无标签 JS 钩子块跳过；匿名按钮仅在祖先
   不是可点击候选且没有其它候选时继承文本，菜单触发器命名为 `菜单` 并带 `haspopup`，不再
   把整卡文字赋给「…」按钮；元素可带 `selected`/`expanded`。`snapshot` 还仅对当前可见且
   视口内的 frame 做可见文本/DOM 信号启发式，返回 `needs_human`、`attention`
   （verification/login/risk_control）与 `attention_hint`；隐藏/视口外模板不会触发。
-  `click`/`press`/`eval`/`wait` 使顶层 URL 变化时把嵌套 frame 重置回 `f0` 并带
-  `frame_reset`/`frame_reset_hint`。`shot` 把 PNG 按 sha256 存到会话目录；`click`（当前 frame 引用或
+  `click`/`press`/`eval`/`wait` 等操作使顶层 URL 变化时把嵌套 frame 重置回 `f0` 并带
+  `frame_reset`/`frame_reset_hint`；`goto` 始终回到 `f0`。`shot` 把 PNG 按 sha256 存到会话目录；`click`（当前 frame 引用、`--text` 或
   顶层视口坐标）、`fill`、`type`、`press`、`scroll`、`wait`、`goto`（仅 http/https，重置到
   主 frame）、`eval` 都调用通用 Playwright 能力，不知道任何雨课堂业务语义。原生
   alert/confirm/prompt 仍由 Playwright 默认自动关闭。
+- **引用、就绪与操作结果**：`snapshot` 分配的 `eN` 引用在会话内单调递增、不复用；旧引用
+  在下一次 `snapshot`、页面/标签页/frame 变化或 DOM 移除后立即报错并提示重新 `snapshot`，
+  不会等待 Playwright 超时，也不会把旧引用映射到别的元素。`snapshot` 同时返回
+  `ready`/`ready_state`/`document_state`/`loading`，未就绪时带 `ready_hint`；检测到可见
+  canvas 时返回 `canvas_count`/`canvas_detected`/`canvas_hint`；`--grep` 还返回
+  `text_hits`（`text`/`clickable`/`ref`）与 `grep_hint`。`free click --text` 在当前 frame
+  的可见文本与可点击名称中做大小写不敏感匹配（优先精确、再按名称长度与 DOM 顺序），目标
+  不可点击或未找到时给出改用 `shot`/`--x --y`/`snapshot --grep`/`--ref` 的提示；
+  `free wait --ready` 等待 `document.readyState` 为 `complete` 且无可见加载遮罩/骨架屏。
+  `goto`/`click`/`fill`/`type`/`press`/`scroll`/`wait`/`eval` 的结果带
+  `url_before`/`url_after`/`navigated`/`page_changed`/`new_tabs`/`active_tab`/
+  `active_tab_id`/`active_frame_id`/`frame_count`，并在页面/frame 变化时带 `refs_hint`、
+  `frame_reset`/`frame_navigated`；`ok: true` 仍只表示动作已发出。
 - **记录**：`YT_HW_HOME/free/sessions/<id>/journal.jsonl` 追加每次通过 driver 的调用与
   会话生命周期事件；`text`/`script`/`selector`/`grep` 只记长度与 sha256，URL 去 query/fragment，
   截图内容寻址保存。它是尽力而为的工作记录，**不是**可信证据或对账依据。自由模式不读写
@@ -433,11 +465,15 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   锁串行、账本隔离与会话控制通道。用户选择哪个 Agent 就信任它遵守规则。
 - **已知边界**：只处理当前标签页的当前 frame；iframe 用 `free frames`/`free frame` 显式
   切换，不自动遍历/合并 frame，也不展开 shadow DOM。新标签页会被登记并提示，但不自动
-  切换，需要 `free tabs`/`free tab`；`click --x/--y` 始终为顶层视口坐标。元素识别与
+  切换，需要 `free tabs`/`free tab`；`click --x/--y` 始终为顶层视口坐标，`click --text`
+  只在当前 frame 的可见文本/可点击名称中匹配（不做 OCR，也不推断画布内坐标）；就绪检测
+  与加载遮罩识别是启发式，慢加载/自定义动画可能误报。元素识别与
   `attention` 验证/风控识别都是通用 DOM/可见文本启发式，不能覆盖所有事件委托控件、页面
   自定义组件或反自动化挑战，也可能误报；`needs_human` 的暂停由 skill 规则约束 Agent，
   不构成代码级安全阻断，也不自动解验证。不处理原生文件上传/下载与原生
   dialog 确认；同一 `YT_HW_HOME` 任一时刻只有一个浏览器会话（默认或自由，由 profile 锁
-  保证）；需要可见桌面与 Chrome；若默认 profile 尚未登录，需本人在任一模式窗口扫码一次。
+  保证）；需要可见桌面（Linux 下 `DISPLAY` 或 `WAYLAND_DISPLAY`）；浏览器按 ADR 0010
+  自动解析或由 `YT_HW_BROWSER_CHANNEL` 指定；若默认 profile 尚未登录，需本人在任一模式
+  窗口扫码一次。
   未解决的缺口应沉淀为默认模式的类型化能力，而不是在自由模式里不断增加专用命令或补偿提交
   闸门。

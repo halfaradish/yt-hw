@@ -192,7 +192,7 @@ yt-hw questions --json [--leaf <leaf-id> ...]
 - `review edit` / `review approve`：人工闸门，必须由用户亲自执行；
 - `subjective approve` / `subjective submit`：主观题确认与提交必须由用户亲自执行；
 - 不要假设存在 `agent next` / `agent list` / `agent submit`；
-- 任何直接访问 SQLite、Chrome profile、Cookie 或平台 HTTP 接口的操作。
+- 任何直接访问 SQLite、浏览器 profile、Cookie 或平台 HTTP 接口的操作。
 
 ## 5. 主观题命令（Agent 只到 propose）
 

@@ -50,7 +50,7 @@ attempt 账本、`sync` 对账，也不套用默认模式的安全不变量。�
 
 - **默认模式的缺口**：具体说明哪个默认命令或资料库不能完成什么，为什么需要直接操作
   实时页面（例如页面要求逐页停留/翻页，或流程只存在于页面上）。
-- **自由模式是什么**：打开一个可见 Chrome（复用当前登录 profile），由你用
+- **自由模式是什么**：打开一个可见浏览器窗口（复用当前登录 profile），由你用
   `snapshot`/`click`/`fill` 等通用页面原语自己看页面并操作；由你判断，可能失败，不是
   “CLI 的自动升级版”。
 - **没有策略闸门**：没有 `PolicyService`、置信度检查、人工确认、attempt 账本或 `sync`
@@ -72,7 +72,7 @@ attempt 账本、`sync` 对账，也不套用默认模式的安全不变量。�
 可以这样问用户（把原因和授权范围按任务补全）：
 
 > 默认命令/资料库做不了这件事，因为……。可以改用**自由模式**：我直接操作一个可见
-> Chrome 页面（复用当前登录）。它没有策略闸门、人工确认或自动对账，操作会直接生效，
+> 浏览器页面（复用当前登录）。它没有策略闸门、人工确认或自动对账，操作会直接生效，
 > 可能提交或修改页面内容；共享登录态，验证码/登录仍需你亲自处理。要使用的话，请明确
 > 回复“用自由模式”，并告诉我授权范围：只读 / 可作答但不提交 / 可作答并提交。
 
@@ -100,30 +100,41 @@ attempt 账本、`sync` 对账，也不套用默认模式的安全不变量。�
   用户针对该动作另行明确要求；不能从“全面放开”、上一次授权或“老师要求”推断。
 - 授权只对本次任务有效，且用户随时可以收回或缩小它；每轮按用户最新的要求行动。
 
+## 环境准备（Linux，由用户完成）
+
+以下是用户侧前提；Agent 只检查，不自行安装软件或修改 PATH、Agent 配置与凭据：
+
+- `uv` 已安装且 `$HOME/.local/bin` 在 `PATH` 中（由用户执行 `export PATH="$HOME/.local/bin:$PATH"`）；找不到 `yt-hw` 时停下并请用户处理。
+- 浏览器默认 `auto`（已安装 Chrome → Edge → 系统 Chromium → Playwright 自带 Chromium）；都没有时请用户执行 `uv run playwright install chromium` 或 `uvx playwright install chromium`，缺系统库加 `--with-deps`。需要固定通道时用 `YT_HW_BROWSER_CHANNEL=chrome|msedge|chromium`（`chromium` 仅指 Playwright 自带）。
+- 状态目录 `YT_HW_HOME` 必须可写（Linux 默认 `~/.local/share/yt-hw`）；不可写时命令会直接失败并提示，不要改用当前目录绕过，请用户指向可写目录。
+- 只有 `login` 与 `free open` 要求可见桌面（`DISPLAY` 或 `WAYLAND_DISPLAY` 非空）；其余命令可无头运行。更完整的准备说明见主仓库 README「开始之前 · Linux」。
+
 ## 会话与工具
 
 ```powershell
-yt-hw free open --json          # 可见 Chrome，复用默认登录 profile；未登录时等用户本人扫码
+yt-hw free open --json          # 可见浏览器窗口（自动选择本机浏览器；Linux 需图形桌面），复用默认登录 profile；未登录时等用户本人扫码
 yt-hw free status --json        # 会话是否在运行；busy=true 表示正忙或暂未响应
-yt-hw free snapshot --json      # URL、标题、可见文本、带 eN 引用的可交互元素
+yt-hw free snapshot --json      # URL、标题、可见文本、就绪/画布状态、带 eN 引用的可交互元素
 yt-hw free snapshot --selector "#grades" --max-chars 2000 --json
 yt-hw free snapshot --grep "公告" --max-elements 50 --json
 yt-hw free shot --json          # 截图保存到会话目录，返回本地路径、sha256、字节数
 yt-hw free shot --full-page --json
 yt-hw free click --ref e3 --json
+yt-hw free click --text "作业" --json
 yt-hw free click --x 320 --y 480 --json
 yt-hw free fill --ref e1 --text "..." --json     # 替换字段值
 yt-hw free type --ref e1 --text "..." --json     # 在焦点处逐字符输入，不替换
 yt-hw free press --key Enter --ref e1 --json     # 省略 --ref 则按当前焦点
 yt-hw free scroll --direction down --amount 600 --json
+yt-hw free wait --ready --json
 yt-hw free wait --text "已提交" --timeout-ms 5000 --json
 yt-hw free wait --selector "#result" --timeout-ms 5000 --json
 yt-hw free wait --url "/result" --timeout-ms 5000 --json
 yt-hw free wait --ms 300 --json
 yt-hw free tabs --json                          # 列出标签页，不会自动切换
-yt-hw free tab t2 --json                        # 切到 t2；当前 frame 重置为 f0
-yt-hw free frames --json                        # 列出当前标签页的所有 frame
-yt-hw free frame f1 --json                      # 切到 iframe；随后 snapshot/eval/ref 作用于它
+yt-hw free tab t2 --json                        # 切到 t2；当前 frame 重置为 f0，旧引用失效
+yt-hw free frames --json                        # 列出当前标签页的所有 frame（含 depth）
+yt-hw free frame f1 --json                      # 切到 iframe（也接受唯一 name/URL 片段）；旧引用失效
 yt-hw free goto --url "https://www.yuketang.cn/..." --json
 yt-hw free eval --script "document.title" --json
 yt-hw free close --json
@@ -133,6 +144,10 @@ yt-hw free close --json
 
 - 页面状态在命令之间保留（页面、表单、滚动位置不丢）；不要每条命令新开浏览器。结束时
   `free close`。
+- `free open` 会打开可见浏览器窗口，需要图形桌面；Linux 下要求 `DISPLAY` 或
+  `WAYLAND_DISPLAY` 非空，否则会直接报错。浏览器默认自动选择（`YT_HW_BROWSER_CHANNEL=auto`，
+  依次尝试已安装 Chrome、Edge、系统 Chromium 与 Playwright 自带 Chromium）；找不到时按错误
+  提示安装或指定 channel，不要自己猜一个浏览器去启动。
 - 页面操作都走这个会话；不要用文件工具读取/修改 `chrome-profile`、`state.db`、profile
   目录或控制文件。会话记录在 `YT_HW_HOME/free/...`。
 - 登录 profile 与默认模式共享：`free open` 直接复用默认登录态；两个模式**不能同时运行**。
@@ -140,12 +155,17 @@ yt-hw free close --json
   命令报 `ProfileInUseError`，先 `free close` 或关闭自由窗口。不要在自由窗口退出登录、切换
   账号或改账号设置，除非用户明确要求——这些改动也会影响默认模式；默认模式下一次会用共享
   profile 里的当前账号。
-- 用 `snapshot` 的当前结果选元素（eN 引用），不要凭旧截图猜坐标或凭记忆写选择器。DOM 或
-  页面变化后旧引用可能失效，重新 `snapshot` 再操作。需要看版式、图片、课件画面时用
-  `shot`，再查看返回的本地图片路径。
-- `snapshot` 的 `elements` 既包含原生控件和 ARIA 控件，也会把带可见文本的课程卡片、
-  tab 等可点击容器列为 `role: "clickable"`。**进入课程要点名为整张卡片的 `clickable`
-  引用**；`haspopup: true` 或名为 `菜单` 的是卡片右上角的下拉触发器，点它只会弹出
+- **eN 引用按会话单调递增、不复用；旧引用立即失效**：`snapshot` 返回的 `e1`、`e2`… 编号在
+  整个自由会话内只增不减，新的 `snapshot` 不会重置编号，`snapshot.elements` 只包含本次的
+  引用。不要跨快照缓存 ref；不要凭旧截图猜坐标或凭记忆写选择器。页面、frame 或 tab 变化后
+  再用旧引用会立即报错（例如“页面已变化，请重新运行 `yt-hw free snapshot` 获取最新引用”
+  或“元素 eN 不在当前快照中或已失效…”），不会落到别的元素上。每次观察后用最新
+  `snapshot` 的引用操作。需要看版式、图片、课件画面时用 `shot`，再查看返回的本地图片路径。
+- `snapshot` 的 `elements` 既包含原生控件和 ARIA 控件，也会把带可见文本的
+  `cursor: pointer` 课程卡片、tab 等可点击容器列为 `role: "clickable"`；没有 pointer
+  样式、仅靠 class/id 识别的卡片只在内部没有可见控件时作为整卡回退项，内含按钮时按钮
+  独立成项，嵌套卡片折叠为最外层。**进入课程要点名为整张卡片的 `clickable` 引用**；
+  `haspopup: true` 或名为 `菜单` 的是卡片右上角的下拉触发器，点它只会弹出
   「置顶/归档/退出」等菜单。`selected: true` / `expanded` 表示页面提供的状态。只有图标、
   没有名字的匿名按钮只有在所在容器不是可点击卡片时才可能继承文本；空名控件别凭猜测点。
   先按 `name`/`role` 选对了再点；同名或含义不明时用 `shot` 或 `eval` 核实。引用只在当前
@@ -154,30 +174,54 @@ yt-hw free close --json
   或 `--grep "关键词"` 只取匹配的文本行及 `name`/`value` 含该关键词的元素；
   `--max-chars N`（100–12000）与 `--max-elements N`（1–300）可调低上限。响应里的
   `filters` 回显生效条件，`grep_matches` 是匹配的文本行数；grep 无匹配仍是成功，返回空
-  文本/空元素。`text_truncated` / `elements_truncated` 为 true 时继续收窄 selector/grep
-  或上限，再用 `shot`/`eval` 查局部。密码框不回显值。
+  文本/空元素。grep 成功时还会带 `text_hits`（`text`、`clickable`、可点击目标的 `ref`）
+  与 `grep_hint`，可据此决定用 `click --text` 还是 `--ref`。`text_truncated` /
+  `elements_truncated` 为 true 时继续收窄 selector/grep 或上限，再用 `shot`/`eval` 查局部。
+  密码框不回显值。
+- **先看就绪与画布**：`snapshot` 带 `ready`、`ready_state`、`document_state`、`loading`、
+  `canvas_count`、`canvas_detected`；未就绪时有 `ready_hint`，检测到 canvas 时有
+  `canvas_hint`。`ready: false` 或 `loading: true` 时文本/元素可能不完整，先
+  `free wait --ready` 或稍后再 `snapshot`，不要据此认为页面为空。`canvas_detected: true`
+  时文本快照可能不含画布内信息，用 `shot` 查看，必要时按 `--x/--y` 点击。
+- `click --text TEXT` 在当前 frame 的可见文本与可点击名称中查找（不区分大小写，优先精确
+  匹配、名称更短、DOM 更靠前），不能与 `--ref` 或 `--x/--y` 混用；结果带 `text`、
+  `target_name`、`target_role` 等。文本命中但不在可点击元素/卡片中会明确报不可点击并建议
+  `shot` 后改用 `--x/--y` 或检查 iframe；未找到会提示先 `snapshot`/`snapshot --grep`；
+  disabled 目标会提示不可用。多目标时只选一个最符合的，不确定就用 `--ref`。
 - `click --x/--y` 的坐标始终是顶层页面视口内的 CSS 像素，不随 frame 切换换算；能用
-  `--ref` 时优先用 `--ref`。`goto` 只接受 http/https URL，并会回到主 frame `f0`。
+  `--ref` 或 `--text` 时优先用它们。`goto` 只接受 http/https URL，并会回到主 frame `f0`。
+- **操作结果带导航元数据**：`goto`/`click`/`press`/`fill`/`type`/`scroll`/`wait`/`eval`
+  的成功结果带 `url_before`、`url_after`、`navigated`、`page_changed`、`new_tabs`、
+  `active_tab`、`active_tab_id`、`active_frame_id`、`frame_count`；`goto` 另带 `url`、
+  `title`。页面/frame 变化时带 `refs_hint` 提醒旧引用已失效。`ok: true` 只表示动作已发出；
+  是否真正生效要结合这些字段与下一次 `snapshot` 判断。
 - **新标签页不会自动跟随，但会提示**：`snapshot`/`click` 等成功结果如果带 `new_tabs` /
   `new_tabs_hint`，先用 `free tabs --json` 看全部，再用 `free tab tN --json` 切换；`free tabs`
   看不到的新窗口请让用户介入，不要凭记忆定位。原标签页与页面状态仍保留；切换 tab 后要重新
-  `snapshot`（当前 frame 重置为 `f0`）。
+  `snapshot`（当前 frame 重置为 `f0`，旧引用失效）。
 - **正文在 iframe 时显式切换 frame**：`snapshot` 带 `frame_id`、`frame_count`，多个 frame 时
   带 `frames_hint`、`frame_visible`、`frame_in_viewport`。若主页面文本/控件明显不完整
   （例如只有顶栏），运行 `free frames --json`
-  查看 `f0` 和 iframe 的 `frame_id`，再用 `free frame fN --json` 切换；接着 `snapshot` 读取
-  该 frame。`snapshot`、`eval`、`click --ref`、`fill`、`type`、`press --ref`、`scroll --ref`、
-  `wait --selector/--text` 都作用于当前 frame；`free frame f0` 返回主 frame；`goto`/`free tab`
-  会重置到 `f0`。不要用 `eval` 找 iframe src 再 `goto` 作为常规绕法（会丢失外层页面上下文）；
-  旧 `eN` 引用不能跨 frame 复用，切换后重新 `snapshot`。`free frames` 里 `in_viewport: false`
-  的 iframe 可能是页面预加载的隐藏模板，不要把它当成可见弹窗或验证挑战。
+  查看 `f0` 和 iframe 的 `frame_id`/`name`/`url`/`depth`，再用 `free frame fN --json` 切换
+  （也接受唯一的 `name` 或 URL 片段；歧义或找不到时会提示先看 `free frames`）；接着
+  `snapshot` 读取该 frame。`snapshot`、`eval`、`click --ref`/`click --text`、`fill`、`type`、
+  `press --ref`、`scroll --ref`、`wait --selector/--text/--ready` 都作用于当前 frame；
+  `free frame f0` 返回主 frame；`goto`/`free tab` 会重置到 `f0`。不要用 `eval` 找 iframe src
+  再 `goto` 作为常规绕法（会丢失外层页面上下文）；旧 `eN` 引用不能跨 frame 复用，切换后
+  重新 `snapshot`。`free frames` 里 `in_viewport: false` 的 iframe 可能是页面预加载的隐藏
+  模板，不要把它当成可见弹窗或验证挑战。iframe 内导航会保留稳定 `frame_id`，但操作结果会
+  标记 `frame_navigated: true` 与 `page_changed: true`，旧引用同样失效。
 - **切 frame 后又是主页面意味着整页跳转了**：在 `f1`… 内点击顶部 tab 可能触发当前标签页
   URL 变化。此时 `click`/`press`/`eval`/`wait` 响应会带 `frame_reset: true` 与
   `frame_reset_hint`，当前 frame 已自动重置为 `f0`；直接重新 `snapshot` 读新页面即可。
   若正文仍像旧 iframe，核对 `snapshot.frame_id`/`url`，必要时 `free frame f0`。
+- **等待条件**：`free wait` 支持 `--ready`、`--text`、`--selector`、`--url`、`--ms` 五选一。
+  `--ready` 等 `document.readyState` 完成且无可见加载遮罩，返回 `condition: "ready"`、
+  `ready`、`ready_state`；超时报错包含“超时”并提示重新 `snapshot`。默认超时 10 秒，
+  最长 120 秒。别用固定 `--ms` 猜加载完成。
 - **看到人工验证信号就暂停**：`snapshot` 带 `needs_human: true`、`attention`（kind 为
   `verification` / `login` / `risk_control`）或 `attention_hint` 时，立即停止所有自动
-  操作，把原因告诉用户并请其在当前可见 Chrome 窗口本人处理登录/验证。不要继续点击、拖
+  操作，把原因告诉用户并请其在当前可见浏览器窗口本人处理登录/验证。不要继续点击、拖
   滑块、注入脚本或重复提交，也不要切到隐藏 iframe 找“绕过路径”；等用户处理后重新
   `snapshot` 确认提示消失。没有 `needs_human` 不代表绝对安全，这是可见页面的启发式提示。
 - 原生 `alert`/`confirm`/`prompt` 仍会被浏览器/Playwright 默认自动关闭（不会点确定）；
@@ -187,8 +231,9 @@ yt-hw free close --json
   的值，不修改页面状态也可以直接读。优先走页面自己的可见控件，任何动作之后都要再看页面
   确认效果。
 - 一条命令 `ok: true` 只说明动作已发出，**不代表**页面已经完成对应操作（提交、保存、翻页
-  成功都要自己再观察）。`snapshot` / `shot` 的 `url`、标题、正文和元素引用才是你判断的
-  依据。
+  成功都要自己再观察）。先看操作结果的 `navigated`、`page_changed`、`url_before`/
+  `url_after`、`refs_hint`，再用 `snapshot` / `shot` 的 `url`、标题、正文和元素引用确认；
+  这些才是你判断的依据。
 - 会话出错（退出码 1）时，读 JSON 的 `error.message`。`free status` 显示 `busy: true` 可能
   只是正在执行一条耗时命令（如 `wait`），不要因此重开会话。
 

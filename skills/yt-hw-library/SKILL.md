@@ -15,6 +15,7 @@ description: 当用户要求抓取、整理、导出、检索、复习或主动�
 - `yt-hw` 已安装且在 PATH；用户已在本机 `yt-hw` 完成 `login` 和 `use <课程>`。不要自行运行
   `login`、`use`、`review approve`、`run`、`propose` 或 `submit`；遇到登录或选课错误，把
   需要用户做的一步说清楚。不要看见其他命令可用就超出资料范围。
+- Linux 下的 `PATH`、浏览器（`YT_HW_BROWSER_CHANNEL`）、`YT_HW_HOME` 与可见桌面准备见主仓库 README「开始之前 · Linux」；环境不满足时停下并请用户按说明准备，不要自行修改 PATH 或安装浏览器。
 - 默认操作当前选中课程；多门课用 `--course <课堂 ID>` 精确指定。`sync --course` 还接受
   课程名片段，离线命令应使用课堂 ID。
 - **资料库没有提交能力**，没有旧式考试结果，也不会将官方答案键写入作业提案/提交表。用户

@@ -5,6 +5,9 @@
 - 关联：[ADR 0001](0001-local-bounded-cli.md)、[ADR 0003](0003-agent-window-skill-contract.md)、[ADR 0009](0009-shared-login-profile-lock.md)、[架构与安全不变量](../architecture.md)、[自由模式使用说明](../free-mode.md)
 - 配套 skill：[skills/yt-hw-free/SKILL.md](../../skills/yt-hw-free/SKILL.md)
 
+> 历史记录：本文保留当时的设计与措辞（如“可见 Chrome 窗口”）；浏览器自动选择与中性的
+> “浏览器”用户文案见 [ADR 0010](0010-browser-auto-detection-and-writable-home.md)。
+
 ## 背景
 
 现有 CLI（下文称**默认模式**）只做已经建模的确定性流程：客观题与主观题作业的读取、提案、

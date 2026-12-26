@@ -40,7 +40,7 @@ from yt_hw.application.results import (
 )
 from yt_hw.application.usecases.propose import ProposeService
 from yt_hw.application.usecases.review import ReviewService
-from yt_hw.bootstrap import build_context
+from yt_hw.bootstrap import build_context, collect_doctor_report
 from yt_hw.config import load_config
 from yt_hw.domain.errors import ConfigError
 from yt_hw.domain.model.course import CourseSummary, PlanReport
@@ -416,8 +416,31 @@ def _render_report(report: ReportData) -> None:
 
 def _render_doctor(report: DoctorReport) -> None:
     typer.echo(f"状态目录：{report.home}")
+    typer.echo(f"状态目录可写：{'是' if report.state_dir_writable else '否'}")
+    if report.state_dir_error:
+        typer.echo(f"状态目录说明：{report.state_dir_error}")
+        typer.echo("修复建议：将 YT_HW_HOME 设置为可写目录后重试。")
     typer.echo(f"SQLite：{'正常' if report.database_ok else '异常'}")
     typer.echo(f"浏览器：{'可用' if report.browser_ok else '不可用'}")
+    resolved = report.browser_channel_resolved or "未解析"
+    typer.echo(f"浏览器通道：请求 {report.browser_channel_requested}｜解析 {resolved}")
+    if report.browser_executable:
+        version = f"（版本 {report.browser_version}）" if report.browser_version else ""
+        typer.echo(f"浏览器可执行文件：{report.browser_executable}{version}")
+    else:
+        typer.echo("浏览器可执行文件：未找到")
+    bundled = "可用" if report.playwright_chromium_available else "不可用"
+    bundled_path = report.playwright_chromium_path or "未知路径"
+    typer.echo(f"Playwright 自带 Chromium：{bundled}（{bundled_path}）")
+    display = report.display or "未设置"
+    wayland = report.wayland_display or "未设置"
+    typer.echo(f"图形显示：DISPLAY={display}｜WAYLAND_DISPLAY={wayland}")
+    if report.profile_lock is not None:
+        lock = report.profile_lock
+        session = f"，会话 {lock.session_id}" if lock.session_id else ""
+        typer.echo(f"登录 profile 锁：{lock.owner}（PID {lock.pid}{session}）")
+    else:
+        typer.echo("登录 profile 锁：无")
     typer.echo(f"登录态：{'有效' if report.session_ok else '无效'}")
     if report.session_error:
         typer.echo(f"会话说明：{report.session_error}")
@@ -446,14 +469,14 @@ def login(
     timeout: int = typer.Option(900, "--timeout", min=10, help="等待扫码登录的秒数"),
     json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
 ) -> None:
-    """打开可见 Chrome 窗口，由本人扫码登录；本工具不处理验证码。"""
+    """打开可见浏览器窗口，由本人扫码登录；本工具不处理验证码。"""
 
     def action() -> int:
         config = load_config()
         with build_context(config) as ctx:
             if not json_mode:
                 typer.echo(
-                    "即将打开 Chrome 窗口，请扫码登录雨课堂。登录成功后会自动检测并关闭窗口。"
+                    "即将打开可见浏览器窗口，请扫码登录雨课堂。登录成功后会自动检测并关闭窗口。"
                 )
                 typer.echo("本工具不会绕过滑块或验证码；若出现验证，请在窗口内手动完成。")
             ok = ctx.login(timeout_s=timeout)
@@ -473,8 +496,7 @@ def doctor(json_mode: bool = typer.Option(False, "--json", help="输出 JSON")) 
     """检查本机数据库、浏览器与登录态；不会提交任何内容。"""
 
     def action() -> int:
-        with build_context(load_config()) as ctx:
-            report = ctx.doctor_report()
+        report = collect_doctor_report(load_config())
         if json_mode:
             _echo_json(report)
         else:

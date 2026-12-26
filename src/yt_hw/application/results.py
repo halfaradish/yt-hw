@@ -132,6 +132,15 @@ class ReportData(DomainModel):
     proposals_total: int = 0
 
 
+class ProfileLockReport(DomainModel):
+    """Read-only snapshot of the live browser-profile lock, if any."""
+
+    pid: int
+    owner: str
+    session_id: str | None = None
+    started_at: str | None = None
+
+
 class DoctorReport(DomainModel):
     home: str
     database_ok: bool
@@ -141,6 +150,17 @@ class DoctorReport(DomainModel):
     selected_course: CourseSummary | None = None
     pending_confirmations: int = 0
     unresolved_attempts: int = 0
+    state_dir_writable: bool = True
+    state_dir_error: str | None = None
+    browser_channel_requested: str = "auto"
+    browser_channel_resolved: str | None = None
+    browser_executable: str | None = None
+    browser_version: str | None = None
+    playwright_chromium_available: bool = False
+    playwright_chromium_path: str | None = None
+    display: str | None = None
+    wayland_display: str | None = None
+    profile_lock: ProfileLockReport | None = None
 
 
 class QuestionImage(DomainModel):

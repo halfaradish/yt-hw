@@ -26,7 +26,7 @@ from yt_hw.adapters.profile_lock import (
     process_exists,
     profile_in_use_message,
 )
-from yt_hw.config import AppConfig, DataPaths
+from yt_hw.config import AppConfig, DataPaths, ensure_writable_state_dir
 from yt_hw.domain.errors import FreeModeError
 
 _TOKEN_HEADER = "X-YT-HW-Free-Token"
@@ -35,6 +35,7 @@ _ACTION_TIMEOUT_S = 150.0
 _OPEN_TIMEOUT_S = 60.0
 _CLOSE_WAIT_S = 15.0
 _LOG_TAIL_CHARS = 1200
+_FAILURE_SCAN_BYTES = 65536
 
 
 def _post_rpc(
@@ -100,12 +101,46 @@ def _log_tail(path: Path) -> str:
         with path.open("rb") as handle:
             handle.seek(0, os.SEEK_END)
             size = handle.tell()
-            handle.seek(max(0, size - _LOG_TAIL_CHARS))
-            text = handle.read().decode("utf-8", errors="replace").strip()
+            offset = max(0, size - _LOG_TAIL_CHARS)
+            handle.seek(offset)
+            raw = handle.read(_LOG_TAIL_CHARS)
     except OSError:
         return "（无法读取会话日志）"
+    if offset > 0:
+        # The tail is sliced by bytes; never start decoding in the middle of a
+        # multi-byte UTF-8 character (that produced garbled Chinese log lines).
+        while raw and (raw[0] & 0xC0) == 0x80:
+            raw = raw[1:]
+    text = raw.decode("utf-8", errors="replace").rstrip("\ufffd").strip()
     text = " ".join(text.split())
     return text[-_LOG_TAIL_CHARS:] or "（日志为空）"
+
+
+def _failure_summary(path: Path, session_id: str) -> str:
+    """Return the broker's concise failure line instead of a raw traceback."""
+
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            offset = max(0, size - _FAILURE_SCAN_BYTES)
+            handle.seek(offset)
+            raw = handle.read()
+    except OSError:
+        return "（无法读取会话日志）"
+    if offset > 0:
+        while raw and (raw[0] & 0xC0) == 0x80:
+            raw = raw[1:]
+    text = raw.decode("utf-8", errors="replace").rstrip("\ufffd")
+    marker = f"session {session_id} failed: "
+    summary = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if marker in stripped:
+            summary = stripped.split(marker, 1)[1].strip()
+    if not summary:
+        return _log_tail(path)
+    return " ".join(summary.split())[-_LOG_TAIL_CHARS:] or "（日志为空）"
 
 
 def _make_private_dir(path: Path) -> None:
@@ -164,6 +199,9 @@ def open_free_session(config: AppConfig, *, timeout_s: float = _OPEN_TIMEOUT_S) 
     """Start (or reuse) the dedicated visible browser session for free mode."""
 
     paths = config.paths
+    # Fail fast before creating any free-mode files or spawning a browser when
+    # the state directory cannot be written (read-only/not a directory).
+    ensure_writable_state_dir(paths)
     _make_private_dir(paths.free_dir)
     _make_private_dir(paths.free_sessions_dir)
 
@@ -197,9 +235,9 @@ def open_free_session(config: AppConfig, *, timeout_s: float = _OPEN_TIMEOUT_S) 
                 return _summary(state, already_open=False)
             return_code = process.poll()
             if return_code is not None:
-                tail = _log_tail(paths.free_broker_log)
+                summary = _failure_summary(paths.free_broker_log, session_id).rstrip("。；; ")
                 raise FreeModeError(
-                    f"自由模式会话启动失败（退出码 {return_code}）：{tail}；"
+                    f"自由模式会话启动失败（退出码 {return_code}）：{summary}；"
                     f"完整日志：{paths.free_broker_log}"
                 )
             time.sleep(0.2)
@@ -283,7 +321,7 @@ def close_free_session(paths: DataPaths) -> dict[str, Any]:
     except (OSError, http.client.HTTPException, TimeoutError) as exc:
         raise FreeModeError(
             "关闭自由模式会话失败：无法连接会话进程；"
-            "请稍后运行 yt-hw free status，或在 Chrome 窗口手动关闭它"
+            "请稍后运行 yt-hw free status，或在浏览器窗口手动关闭它"
         ) from exc
     if payload.get("ok") is not True:
         raise FreeModeError(f"关闭自由模式会话失败：{_error_message(payload)}")
@@ -301,5 +339,5 @@ def close_free_session(paths: DataPaths) -> dict[str, Any]:
         time.sleep(0.1)
     raise FreeModeError(
         f"已发送关闭请求，但会话 {state.session_id} 未在 {_CLOSE_WAIT_S:.0f} 秒内结束；"
-        "请稍后运行 yt-hw free status，或手动关闭 Chrome 窗口"
+        "请稍后运行 yt-hw free status，或手动关闭浏览器窗口"
     )

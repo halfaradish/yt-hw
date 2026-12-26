@@ -19,6 +19,7 @@ description: 作为主控 Agent，调用本机 yt-hw 流水线完成雨课堂作
 - 用户已在本机的 `yt-hw` 中完成 `login` 与 `use <课程>`。**不要自己运行 `login` 或
   `use`**；如果 `questions` 报登录/选课问题，停下来告诉用户需要执行哪一步。
 - 不要求 `YT_HW_LLM_*`；本流程使用 `--solver agent`，不访问模型 endpoint。
+- Linux 下的 `PATH`、浏览器（`YT_HW_BROWSER_CHANNEL`）、`YT_HW_HOME` 与可见桌面准备见主仓库 README「开始之前 · Linux」；环境不满足时停下并请用户按说明准备，不要自行修改 PATH 或安装浏览器。
 - 机器可读细节以 [references/cli-contract.md](references/cli-contract.md) 为准。
 
 ## 默认 CLI 覆盖不了时
@@ -26,7 +27,7 @@ description: 作为主控 Agent，调用本机 yt-hw 流水线完成雨课堂作
 如果默认 `yt-hw` 命令明确报不支持/不处理，或任务必须直接在实时页面上逐页停留、翻页或
 操作页面独有的交互流程，不要硬用默认流程，不要自行切换自由模式，也不要用它绕过默认模式
 的确认、未决状态或重试提交。可以先向用户说明默认 CLI/资料库的缺口，再介绍
-`yt-hw-free` 自由模式：由 Agent 直接操作可见 Chrome，复用当前登录；**没有策略闸门、
+`yt-hw-free` 自由模式：由 Agent 直接操作可见浏览器，复用当前登录；**没有策略闸门、
 人工确认或自动对账**，动作会直接生效，可能提交、修改或删除页面内容；登录态与默认模式
 共享，登录/验证码/风控需用户本人在可见窗口处理；由 Agent 判断，可能失败。只有用户明确
 说“用自由模式”并给出授权范围后，才加载 `yt-hw-free` skill 执行；未授权前不得

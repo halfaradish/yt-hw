@@ -61,6 +61,38 @@ class FakeOps:
                 }
                 if args.get("grep") is not None:
                     result["grep_matches"] = 1
+                    result["text_hits"] = [
+                        {
+                            "text": "查看课程公告",
+                            "clickable": True,
+                            "ref": "e1",
+                        },
+                        {
+                            "text": "极限的定义与性质",
+                            "clickable": False,
+                            "ref": None,
+                        },
+                    ]
+                    result["grep_hint"] = (
+                        "文本命中仅表示页面中存在对应文本；如需点击请用 "
+                        "`yt-hw free click --text …`，不可点击时用 `yt-hw free shot` 查看。"
+                    )
+            if args.get("selector") == "#loading":
+                result["ready"] = False
+                result["ready_state"] = "loading"
+                result["document_state"] = "loading"
+                result["loading"] = True
+                result["ready_hint"] = (
+                    "页面尚未就绪（document.readyState=loading）；请运行 "
+                    "`yt-hw free wait --ready` 等待加载完成，或稍后重新 `yt-hw free snapshot`。"
+                )
+            if args.get("selector") == "#canvas":
+                result["canvas_detected"] = True
+                result["canvas_count"] = 1
+                result["canvas_hint"] = (
+                    "检测到 canvas/画布内容，文本快照可能不包含画布内信息；"
+                    "请用 `yt-hw free shot` 查看截图。"
+                )
             if args.get("selector") == "#attention":
                 result["needs_human"] = True
                 result["attention"] = [
@@ -135,6 +167,44 @@ class FakeOps:
                 "frame_url": "https://example.invalid/lesson",
                 "tab_id": "t1",
             }
+        if op == "click":
+            target: dict[str, Any] = {"ok": True, "clicked": True}
+            if args.get("text") is not None:
+                target.update({"text": args["text"], "target_name": args["text"]})
+                if args["text"] == "查看课程公告":
+                    target.update(
+                        {
+                            "new_tabs": [
+                                {
+                                    "tab_id": "t2",
+                                    "url": "https://example.invalid/notice",
+                                    "title": "公告",
+                                }
+                            ],
+                            "new_tabs_hint": (
+                                "检测到新标签页（未自动切换）：t2 公告 "
+                                "https://example.invalid/notice；可用 `yt-hw free tab t2` 切换。"
+                            ),
+                            "refs_hint": (
+                                "页面已变化，旧的元素引用可能已失效；"
+                                "请重新运行 `yt-hw free snapshot` 获取最新引用后再操作。"
+                            ),
+                        }
+                    )
+            elif args.get("ref") is not None:
+                target["ref"] = args["ref"]
+            else:
+                target.update({"x": args.get("x"), "y": args.get("y")})
+            return target
+        if op == "wait":
+            if args.get("ready"):
+                return {
+                    "ok": True,
+                    "waited": True,
+                    "condition": "ready",
+                    "ready_state": "complete",
+                }
+            return {"ok": True, "waited": True, "condition": "text"}
         return {"ok": True, "op": op, "args": dict(args)}
 
     def is_alive(self) -> bool:
@@ -187,6 +257,34 @@ def test_root_help_lists_free_command_group() -> None:
     assert result.exit_code == 0
     assert "free" in result.stdout
     assert "自由模式" in result.stdout
+
+
+def test_free_help_copy_is_chromium_neutral_and_documents_new_flags() -> None:
+    for args in (
+        ["free", "--help"],
+        ["free", "open", "--help"],
+        ["free", "close", "--help"],
+    ):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.stdout
+        squashed = result.stdout.replace(" ", "")
+        assert "Chrome" not in result.stdout
+        assert "GoogleChrome" not in squashed
+        assert "可见浏览器" in result.stdout
+    click_help = runner.invoke(app, ["free", "click", "--help"])
+    assert click_help.exit_code == 0
+    assert "--text" in click_help.stdout
+    assert "--ref" in click_help.stdout
+    assert "--x" in click_help.stdout
+    wait_help = runner.invoke(app, ["free", "wait", "--help"])
+    assert wait_help.exit_code == 0
+    assert "--ready" in wait_help.stdout
+    assert "--text" in wait_help.stdout
+    assert "--selector" in wait_help.stdout
+    assert "--url" in wait_help.stdout
+    assert "--ms" in wait_help.stdout
+    frames_help = runner.invoke(app, ["free", "frames", "--help"])
+    assert frames_help.exit_code == 0
 
 
 def test_free_open_reports_default_profile_lock_conflict_in_json(
@@ -317,6 +415,33 @@ def test_free_cli_round_trip_against_fake_control_server(
         assert human_filtered.exit_code == 0
         assert "过滤:" in human_filtered.stdout
         assert "grep 匹配行: 1" in human_filtered.stdout
+        assert "文本匹配" in human_filtered.stdout
+        assert "可点击（e1）" in human_filtered.stdout
+        assert "不可点击（仅文本）" in human_filtered.stdout
+        assert "free click --text" in human_filtered.stdout
+
+        loading = runner.invoke(app, ["free", "snapshot", "--selector", "#loading", "--json"])
+        assert loading.exit_code == 0, loading.stdout
+        loading_payload = json.loads(loading.stdout)
+        assert loading_payload["ready"] is False
+        assert loading_payload["ready_state"] == "loading"
+        assert loading_payload["loading"] is True
+        assert "wait --ready" in loading_payload["ready_hint"]
+        human_loading = runner.invoke(app, ["free", "snapshot", "--selector", "#loading"])
+        assert human_loading.exit_code == 0
+        assert "页面状态: loading" in human_loading.stdout
+        assert "wait --ready" in human_loading.stdout
+
+        canvas = runner.invoke(app, ["free", "snapshot", "--selector", "#canvas", "--json"])
+        assert canvas.exit_code == 0, canvas.stdout
+        canvas_payload = json.loads(canvas.stdout)
+        assert canvas_payload["canvas_detected"] is True
+        assert canvas_payload["canvas_count"] == 1
+        assert "shot" in canvas_payload["canvas_hint"]
+        human_canvas = runner.invoke(app, ["free", "snapshot", "--selector", "#canvas"])
+        assert human_canvas.exit_code == 0
+        assert "画布: 检测到 1 个 canvas" in human_canvas.stdout
+        assert "free shot" in human_canvas.stdout
 
         attention_snapshot = runner.invoke(
             app, ["free", "snapshot", "--selector", "#attention", "--json"]
@@ -348,6 +473,22 @@ def test_free_cli_round_trip_against_fake_control_server(
         assert click.exit_code == 0, click.stdout
         assert json.loads(click.stdout)["ok"] is True
         assert ops.calls[-1] == ("click", {"ref": "e1", "button": "left", "count": 1})
+
+        text_click = runner.invoke(
+            app,
+            ["free", "click", "--text", "查看课程公告", "--json"],
+        )
+        assert text_click.exit_code == 0, text_click.stdout
+        assert json.loads(text_click.stdout)["text"] == "查看课程公告"
+        assert ops.calls[-1] == (
+            "click",
+            {"text": "查看课程公告", "button": "left", "count": 1},
+        )
+        human_text_click = runner.invoke(app, ["free", "click", "--text", "查看课程公告"])
+        assert human_text_click.exit_code == 0, human_text_click.stdout
+        assert "查看课程公告" in human_text_click.stdout
+        assert "检测到新标签页（未自动切换）：t2 公告" in human_text_click.stdout
+        assert "页面已变化，旧的元素引用可能已失效" in human_text_click.stdout
 
         tabs = runner.invoke(app, ["free", "tabs", "--json"])
         assert tabs.exit_code == 0, tabs.stdout
@@ -396,6 +537,17 @@ def test_free_cli_round_trip_against_fake_control_server(
             "wait",
             {"text": "完成", "timeout_ms": 500},
         )
+
+        wait_ready = runner.invoke(
+            app,
+            ["free", "wait", "--ready", "--timeout-ms", "500", "--json"],
+        )
+        assert wait_ready.exit_code == 0, wait_ready.stdout
+        assert json.loads(wait_ready.stdout)["condition"] == "ready"
+        assert ops.calls[-1] == ("wait", {"ready": True, "timeout_ms": 500})
+        human_wait_ready = runner.invoke(app, ["free", "wait", "--ready"])
+        assert human_wait_ready.exit_code == 0
+        assert "页面已就绪" in human_wait_ready.stdout
 
         closed = runner.invoke(app, ["free", "close", "--json"])
         assert closed.exit_code == 0, closed.stdout

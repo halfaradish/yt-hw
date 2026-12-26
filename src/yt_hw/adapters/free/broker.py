@@ -26,7 +26,7 @@ from yt_hw.adapters.free.state import (
     write_session_state,
 )
 from yt_hw.adapters.yuketang.browser_session import BrowserSession
-from yt_hw.config import DataPaths
+from yt_hw.config import DEFAULT_BROWSER_CHANNEL, DataPaths
 
 
 def run_broker(*, home: Path, session_id: str, base_url: str, channel: str) -> int:
@@ -67,11 +67,12 @@ def run_broker(*, home: Path, session_id: str, base_url: str, channel: str) -> i
         server.serve()
     except BaseException as exc:
         exit_code = 1
+        traceback.print_exc()
         print(
             f"[yt-hw free] session {session_id} failed: {type(exc).__name__}: {exc}",
             file=sys.stderr,
         )
-        traceback.print_exc()
+        sys.stderr.flush()
     finally:
         if server is not None:
             with contextlib.suppress(Exception):
@@ -91,7 +92,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--home", required=True)
     parser.add_argument("--session-id", required=True)
     parser.add_argument("--base-url", required=True)
-    parser.add_argument("--channel", default="chrome")
+    parser.add_argument("--channel", default=DEFAULT_BROWSER_CHANNEL)
     parsed = parser.parse_args(list(argv) if argv is not None else None)
     return run_broker(
         home=Path(parsed.home).expanduser().resolve(),

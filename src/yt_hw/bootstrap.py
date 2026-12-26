@@ -8,10 +8,16 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from yt_hw.adapters.browser_env import (
+    BrowserEnvironment,
+    BrowserResolution,
+    inspect_browser_environment,
+)
 from yt_hw.adapters.font import OutlineFontDecoder
 from yt_hw.adapters.http import HttpxDownloader
 from yt_hw.adapters.library_download import HttpLibraryDownloader
 from yt_hw.adapters.library_extract import OfflineLibraryExtractor
+from yt_hw.adapters.profile_lock import ProfileLockInfo, inspect_profile_lock
 from yt_hw.adapters.solver import AgentAnswerSolver, ManualSolver, OpenAICompatibleSolver
 from yt_hw.adapters.storage import FileBlobStore, SqliteLibraryStore, SqliteStateStore
 from yt_hw.adapters.system import SystemClock, SystemSleeper
@@ -22,7 +28,7 @@ from yt_hw.adapters.yuketang.library_gateway import (
 )
 from yt_hw.application.ports.library import LibraryGateway
 from yt_hw.application.ports.solver import AnswerSolver
-from yt_hw.application.results import DoctorReport
+from yt_hw.application.results import DoctorReport, ProfileLockReport
 from yt_hw.application.usecases.course import (
     SETTING_SELECTED_COURSE,
     CourseService,
@@ -44,7 +50,7 @@ from yt_hw.application.usecases.subjective_workflow import (
     SubjectiveReviewService,
     SubjectiveSubmitService,
 )
-from yt_hw.config import AppConfig, load_config
+from yt_hw.config import AppConfig, ensure_writable_state_dir, load_config
 from yt_hw.domain.errors import (
     ConfigError,
     HumanInterventionRequired,
@@ -60,7 +66,7 @@ def build_context(config: AppConfig | None = None) -> AppContext:
 
     resolved = config if config is not None else load_config()
     paths = resolved.paths
-    paths.home.mkdir(parents=True, exist_ok=True)
+    ensure_writable_state_dir(paths)
     with contextlib.suppress(OSError):
         os.chmod(paths.home, 0o700)
     blobs = FileBlobStore(paths.blobs_dir)
@@ -72,6 +78,86 @@ def build_context(config: AppConfig | None = None) -> AppContext:
         store=store,
         library_store=library_store,
     )
+
+
+def _profile_lock_report(info: ProfileLockInfo | None) -> ProfileLockReport | None:
+    if info is None:
+        return None
+    return ProfileLockReport(
+        pid=info.pid,
+        owner=info.owner,
+        session_id=info.session_id,
+        started_at=info.started_at,
+    )
+
+
+def _doctor_report(
+    *,
+    config: AppConfig,
+    environment: BrowserEnvironment,
+    resolution: BrowserResolution | None,
+    state_dir_writable: bool,
+    state_dir_error: str | None,
+    database_ok: bool,
+    browser_ok: bool,
+    session_ok: bool,
+    session_error: str | None,
+    selected_course: CourseSummary | None,
+    pending_confirmations: int,
+    unresolved_attempts: int,
+    profile_lock: ProfileLockReport | None,
+) -> DoctorReport:
+    return DoctorReport(
+        home=str(config.paths.home),
+        database_ok=database_ok,
+        browser_ok=browser_ok,
+        session_ok=session_ok,
+        session_error=session_error,
+        selected_course=selected_course,
+        pending_confirmations=pending_confirmations,
+        unresolved_attempts=unresolved_attempts,
+        state_dir_writable=state_dir_writable,
+        state_dir_error=state_dir_error,
+        browser_channel_requested=environment.channel_requested,
+        browser_channel_resolved=resolution.channel if resolution is not None else None,
+        browser_executable=resolution.executable if resolution is not None else None,
+        browser_version=resolution.version if resolution is not None else None,
+        playwright_chromium_available=environment.playwright_chromium_available,
+        playwright_chromium_path=environment.playwright_chromium_path,
+        display=environment.display,
+        wayland_display=environment.wayland_display,
+        profile_lock=profile_lock,
+    )
+
+
+def collect_doctor_report(config: AppConfig) -> DoctorReport:
+    """Build a diagnostic report even when the state directory is unwritable."""
+
+    paths = config.paths
+    try:
+        ensure_writable_state_dir(paths)
+    except ConfigError as exc:
+        environment = inspect_browser_environment(config.browser_channel)
+        session_error = "状态目录不可写，未启动浏览器会话"
+        if environment.resolution_error:
+            session_error = f"{session_error}；{environment.resolution_error}"
+        return _doctor_report(
+            config=config,
+            environment=environment,
+            resolution=environment.resolution,
+            state_dir_writable=False,
+            state_dir_error=str(exc),
+            database_ok=False,
+            browser_ok=False,
+            session_ok=False,
+            session_error=session_error,
+            selected_course=None,
+            pending_confirmations=0,
+            unresolved_attempts=0,
+            profile_lock=None,
+        )
+    with build_context(config) as ctx:
+        return ctx.doctor_report()
 
 
 class AppContext:
@@ -315,6 +401,10 @@ class AppContext:
     def doctor_report(self) -> DoctorReport:
         """Collect local health, browser reachability and auth state without posting."""
 
+        paths = self.config.paths
+        environment = inspect_browser_environment(self.config.browser_channel)
+        profile_lock = _profile_lock_report(inspect_profile_lock(paths.browser_profile_dir))
+
         database_ok = True
         try:
             self.store.get_setting("doctor.probe")
@@ -354,8 +444,14 @@ class AppContext:
         ):
             if item.decision is not None and item.decision.requires_confirmation:
                 pending += 1
-        return DoctorReport(
-            home=str(self.config.paths.home),
+        session_resolution = self._session.resolution if self._session is not None else None
+        resolution = session_resolution or environment.resolution
+        return _doctor_report(
+            config=self.config,
+            environment=environment,
+            resolution=resolution,
+            state_dir_writable=True,
+            state_dir_error=None,
             database_ok=database_ok,
             browser_ok=browser_ok,
             session_ok=session_ok,
@@ -363,4 +459,5 @@ class AppContext:
             selected_course=selected,
             pending_confirmations=pending,
             unresolved_attempts=len(self.store.list_unsettled_attempts()),
+            profile_lock=profile_lock,
         )

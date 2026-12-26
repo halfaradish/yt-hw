@@ -1,9 +1,10 @@
-"""Dedicated persistent Chrome session for login and same-origin fetches."""
+"""Dedicated persistent browser session for login and same-origin fetches."""
 
 from __future__ import annotations
 
 import contextlib
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,11 @@ from playwright.sync_api import (
 )
 from playwright.sync_api import Error as PlaywrightError
 
+from yt_hw.adapters.browser_env import (
+    BrowserResolution,
+    ensure_headed_display,
+    resolve_browser,
+)
 from yt_hw.adapters.profile_lock import (
     ProfileLock,
     ProfileOwner,
@@ -34,6 +40,8 @@ _CHALLENGE_MARKERS = (
     "滑动拼图",
     "请按住滑块",
 )
+
+BrowserResolver = Callable[..., BrowserResolution]
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,10 +67,11 @@ class BrowserSession:
         base_url: str = "https://www.yuketang.cn",
         *,
         headless: bool = True,
-        channel: str = "chrome",
+        channel: str = "auto",
         timeout_ms: int = 45_000,
         lock_owner: ProfileOwner = "default",
         lock_session_id: str | None = None,
+        resolver: BrowserResolver | None = None,
     ) -> None:
         self._profile_dir = profile_dir
         self.base_url = base_url.rstrip("/")
@@ -71,6 +80,8 @@ class BrowserSession:
         self._timeout_ms = timeout_ms
         self._lock_owner = lock_owner
         self._lock_session_id = lock_session_id
+        self._resolver: BrowserResolver = resolver or resolve_browser
+        self._resolution: BrowserResolution | None = None
         self._profile_lock: ProfileLock | None = None
         self._playwright: Playwright | None = None
         self._context: BrowserContext | None = None
@@ -95,9 +106,17 @@ class BrowserSession:
             raise SessionUnavailable("浏览器会话尚未启动")
         return self._context
 
+    @property
+    def resolution(self) -> BrowserResolution | None:
+        """Browser actually selected for this session, once resolved."""
+
+        return self._resolution
+
     def start(self) -> None:
         if self._playwright is not None:
             return
+        if not self._headless:
+            ensure_headed_display()
         self._profile_dir.mkdir(parents=True, exist_ok=True)
         # Default mode and free mode share this Chrome profile. Hold an
         # exclusive cross-process lock for the whole browser lifetime: Chrome
@@ -109,15 +128,21 @@ class BrowserSession:
         )
         try:
             self._playwright = sync_playwright().start()
-            self._context = self._playwright.chromium.launch_persistent_context(
-                user_data_dir=str(self._profile_dir),
-                channel=self._channel,
-                headless=self._headless,
-                viewport={"width": 1280, "height": 900},
-                locale="zh-CN",
-                timezone_id="Asia/Shanghai",
-                args=["--no-first-run", "--no-default-browser-check"],
-            )
+            resolution = self._resolver(self._channel, playwright=self._playwright)
+            self._resolution = resolution
+            launch: dict[str, Any] = {
+                "user_data_dir": str(self._profile_dir),
+                "headless": self._headless,
+                "viewport": {"width": 1280, "height": 900},
+                "locale": "zh-CN",
+                "timezone_id": "Asia/Shanghai",
+                "args": ["--no-first-run", "--no-default-browser-check"],
+            }
+            if resolution.launch_channel is not None:
+                launch["channel"] = resolution.launch_channel
+            elif resolution.launch_executable is not None:
+                launch["executable_path"] = resolution.launch_executable
+            self._context = self._playwright.chromium.launch_persistent_context(**launch)
             self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
             self._page.set_default_timeout(self._timeout_ms)
             self._page.goto(
@@ -128,8 +153,9 @@ class BrowserSession:
         except PlaywrightError as exc:
             self.close()
             raise SessionUnavailable(
-                "无法启动专用 Chrome 会话；请确认已安装 Google Chrome，"
-                f"或设置 YT_HW_BROWSER_CHANNEL。原始错误: {self._short_error(exc)}"
+                "无法启动专用浏览器会话；浏览器窗口未能启动或已退出。"
+                "请确认所配置的浏览器可正常打开，或检查 YT_HW_BROWSER_CHANNEL 设置。"
+                f"原始错误: {self._short_error(exc)}"
             ) from exc
         except BaseException:
             self.close()
@@ -142,6 +168,7 @@ class BrowserSession:
         self._page = None
         self._context = None
         self._playwright = None
+        self._resolution = None
         self._profile_lock = None
         try:
             if context is not None:
@@ -294,7 +321,7 @@ class BrowserSession:
         base_url: str = "https://www.yuketang.cn",
         *,
         timeout_s: int = 900,
-        channel: str = "chrome",
+        channel: str = "auto",
     ) -> bool:
         """Open a headed profile and poll until the human has completed login."""
 

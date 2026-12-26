@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>引用有效性夹具</title>
+</head>
+<body>
+  <button id="counter-btn" type="button">点击计数</button>
+  <div id="counter-status">点击次数：0</div>
+  <button id="other-btn" type="button">另一个按钮</button>
+  <script>
+    let count = 0;
+    document.getElementById('counter-btn').addEventListener('click', function () {
+      count += 1;
+      document.getElementById('counter-status').textContent = '点击次数：' + count;
+    });
+  </script>
+</body>
+</html>

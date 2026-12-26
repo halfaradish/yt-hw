@@ -63,7 +63,12 @@ def _windows_process_exists(pid: int) -> bool:
     # PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE: enough to wait on the
     # process object of a same-user session without any terminate right.
     query_and_synchronize = 0x1000 | 0x00100000
-    kernel32: Any = ctypes.WinDLL("kernel32", use_last_error=True)
+    # ``WinDLL``/``get_last_error`` only exist on Windows; resolving them through
+    # ``getattr`` keeps cross-platform type checking working without unused
+    # ``type: ignore`` markers on Windows.
+    win_dll: Any = getattr(ctypes, "WinDLL")  # noqa: B009 - Windows-only API
+    get_last_error: Any = getattr(ctypes, "get_last_error")  # noqa: B009 - Windows-only API
+    kernel32: Any = win_dll("kernel32", use_last_error=True)
     open_process = kernel32.OpenProcess
     open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     open_process.restype = wintypes.HANDLE
@@ -77,7 +82,7 @@ def _windows_process_exists(pid: int) -> bool:
     if not handle:
         # ERROR_ACCESS_DENIED means the process exists but belongs to a more
         # privileged context; never steal a live owner's lock in that case.
-        return bool(ctypes.get_last_error() == 5)
+        return bool(get_last_error() == 5)
     try:
         # Only WAIT_OBJECT_0 (0) proves the process object is signaled/exited;
         # a timeout or any unexpected wait result stays conservative (alive).
@@ -114,7 +119,7 @@ def profile_in_use_message(info: ProfileLockInfo) -> str:
         session = f"（会话 {info.session_id}）" if info.session_id else ""
         return (
             f"登录 profile 正被自由模式{session}占用（PID {info.pid}）。"
-            "请先运行 `yt-hw free close`，或关闭自由模式 Chrome 窗口后再试。"
+            "请先运行 `yt-hw free close`，或关闭自由模式浏览器窗口后再试。"
         )
     if info.owner == "default":
         return (
@@ -123,7 +128,7 @@ def profile_in_use_message(info: ProfileLockInfo) -> str:
         )
     return (
         f"登录 profile 正被另一个 yt-hw 进程占用（PID {info.pid}）。"
-        "请等待它结束或关闭对应 Chrome 窗口后再试。"
+        "请等待它结束或关闭对应浏览器窗口后再试。"
     )
 
 

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>图谱画布</title>
+</head>
+<body style="margin: 16px;">
+  <canvas id="plot" width="320" height="180"></canvas>
+  <script>
+    var canvas = document.getElementById('plot');
+    var ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f0f0f0';
+    ctx.fillRect(0, 0, 320, 180);
+    ctx.fillStyle = '#336699';
+    ctx.fillRect(40, 100, 60, 60);
+    ctx.fillRect(140, 60, 60, 100);
+    ctx.fillRect(240, 30, 40, 130);
+  </script>
+</body>
+</html>

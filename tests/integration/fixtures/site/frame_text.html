@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>内嵌课节</title>
+  <style>
+    .lesson-card { width: 280px; padding: 10px; border: 1px solid #999; }
+  </style>
+</head>
+<body style="font-family: sans-serif; margin: 8px;">
+  <div class="lesson-card" id="text-next-card">
+    <div class="lesson-title">下一节：导数</div>
+    <span id="next-label">进入下一节</span>
+  </div>
+  <a id="frame-new-tab" href="/newtab.html" target="_blank" rel="noopener">内嵌页新标签公告</a>
+  <script>
+    document.getElementById('text-next-card').addEventListener('click', function () {
+      // 延迟 220ms 导航：_PAGE_EVENT_WAIT_MS=120ms，只有 probe_frame_nav 会等到这次
+      // 帧内导航完成并报告 frame_navigated，随后旧引用立即失效。
+      setTimeout(function () { window.location.href = '/frame_text_next.html'; }, 220);
+    });
+  </script>
+</body>
+</html>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,8 @@ from yt_hw.domain.model.proposal import PolicySettings
 
 VERIFIED_BASE_URL = "https://www.yuketang.cn"
 VERIFIED_HOST = "www.yuketang.cn"
+DEFAULT_BROWSER_CHANNEL = "auto"
+ALLOWED_BROWSER_CHANNELS: tuple[str, ...] = ("auto", "chrome", "chromium", "msedge")
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +73,7 @@ class AppConfig:
     paths: DataPaths
     base_url: str = VERIFIED_BASE_URL
     headless: bool = True
-    browser_channel: str = "chrome"
+    browser_channel: str = DEFAULT_BROWSER_CHANNEL
     min_confidence: float = 0.75
     max_submissions_per_run: int = 20
     llm_api_key: SecretStr | None = None
@@ -117,6 +120,38 @@ def _env(env: Mapping[str, str], name: str) -> str | None:
     if value is None or not value.strip():
         return None
     return value.strip()
+
+
+def validate_browser_channel(value: str) -> str:
+    """Return a normalized channel or fail with the supported values."""
+
+    normalized = value.strip().lower()
+    if normalized not in ALLOWED_BROWSER_CHANNELS:
+        allowed = "、".join(ALLOWED_BROWSER_CHANNELS)
+        raise ConfigError(
+            f"YT_HW_BROWSER_CHANNEL 只能是 {allowed}；收到 {value!r}"
+            "（auto 自动探测已安装的 Chrome、Edge、系统 Chromium 与 Playwright 自带 Chromium；"
+            "chromium 使用 Playwright 自带 Chromium）"
+        )
+    return normalized
+
+
+def ensure_writable_state_dir(paths: DataPaths | Path) -> None:
+    """Create the state home and prove it is writable; never fall back to CWD."""
+
+    home = paths.home if isinstance(paths, DataPaths) else paths
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        # Opening and closing a real file catches read-only directories more
+        # reliably than os.access (which is optimistic for root and ACLs).
+        with tempfile.NamedTemporaryFile(dir=home, prefix=".write-probe-", delete=True):
+            pass
+    except OSError as exc:
+        reason = exc.strerror or str(exc) or type(exc).__name__
+        raise ConfigError(
+            f"状态目录不可写：{home}（{reason}）；请将 YT_HW_HOME 设置为可写目录后重试"
+            "（本工具不会回退到当前目录）"
+        ) from exc
 
 
 def _parse_bool(value: str, name: str) -> bool:
@@ -192,7 +227,9 @@ def load_config(
     headless = True
     if raw_headless := _env(env, "YT_HW_HEADLESS"):
         headless = _parse_bool(raw_headless, "YT_HW_HEADLESS")
-    channel = _env(env, "YT_HW_BROWSER_CHANNEL") or "chrome"
+    channel = validate_browser_channel(
+        _env(env, "YT_HW_BROWSER_CHANNEL") or DEFAULT_BROWSER_CHANNEL
+    )
 
     min_confidence = 0.75
     if raw_conf := _env(env, "YT_HW_MIN_CONFIDENCE"):

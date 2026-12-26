@@ -1,24 +1,28 @@
 # ruff: noqa: E501
-"""Browser-side snapshot script for free mode.
+"""Browser-side scripts for free mode.
 
-The script only reads the current frame's DOM; it never navigates or clicks.
-It returns text, labeled element candidates, optional filtering results and
-visible-only human-attention signals. The Python driver validates options and
+The snapshot script only reads the current frame's DOM; it never navigates or
+clicks. It returns text, labeled element candidates (including pointer-styled
+and card/container click targets), optional filtering results, readiness/canvas
+signals and visible-only human-attention signals. The text-click script only
+marks a matching clickable element so the Python driver can click it through
+Playwright; it does not click by itself. The Python driver validates options and
 turns error markers into user-facing errors.
 """
 
-SNAPSHOT_JS = r"""
-(options) => {
+_COMMON_JS = r"""
   const opts = options || {};
   const refAttr = 'data-yt-hw-free-ref';
-  const maxElements = typeof opts.max_elements === 'number' ? opts.max_elements : 300;
-  const maxText = typeof opts.max_chars === 'number' ? opts.max_chars : 12000;
+  const textTargetAttr = 'data-yt-hw-free-text-target';
   const maxName = 200;
   const maxAncestorName = 160;
+  const maxCardText = 240;
   const grep = typeof opts.grep === 'string' && opts.grep ? opts.grep : null;
   const selector = typeof opts.selector === 'string' && opts.selector ? opts.selector : null;
+  const maxText = Number.isFinite(opts.max_chars) ? opts.max_chars : 12000;
+  const maxElements = Number.isFinite(opts.max_elements) ? opts.max_elements : 300;
+  const refStart = Number.isInteger(opts.ref_start) && opts.ref_start > 0 ? opts.ref_start : 1;
   const norm = (value) => (value || '').replace(/\s+/g, ' ').trim();
-  document.querySelectorAll('[' + refAttr + ']').forEach((el) => el.removeAttribute(refAttr));
   const isVisible = (el) => {
     const style = window.getComputedStyle(el);
     if (!style || style.display === 'none' || style.visibility === 'hidden'
@@ -131,8 +135,91 @@ SNAPSHOT_JS = r"""
   for (const el of allNodes) {
     if (!baseSet.has(el) && isPointerClickable(el)) pointerSet.add(el);
   }
+  // Card/container fallback: real course lists often attach click handlers to
+  // cards without cursor:pointer or semantic roles. Only short, block-level
+  // containers without visible interactive/pointer descendants qualify. A
+  // non-pointer card that contains a real button is deliberately skipped so the
+  // button keeps its own entry and the card does not swallow its label.
+  const specificCardToken = /^(?:cards?|items?|tiles?|panels?|lessons?|courses?|chapters?|tasks?|homeworks?|assignments?|modules?|units?|products?|articles?|entries?|blocks?)$/i;
+  const genericContainerToken = /^(?:list|grid|row|rows|cell|container|containers|wrap|wrapper|box|section|group|groups)$/i;
+  const nonCardTags = new Set([
+    'html', 'body', 'script', 'style', 'noscript', 'option', 'optgroup', 'a', 'button',
+    'input', 'textarea', 'select', 'summary', 'label', 'img', 'svg', 'path', 'br', 'hr',
+    'iframe', 'canvas', 'video', 'audio',
+  ]);
+  const splitTokens = (value) => {
+    const parts = (value || '')
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+      .split(/[^A-Za-z0-9]+/)
+      .filter(Boolean);
+    const tokens = parts.map((part) => part.toLowerCase());
+    while (tokens.length > 1 && /^\d+$/.test(tokens[tokens.length - 1])) tokens.pop();
+    if (tokens.length > 1 && tokens[tokens.length - 1] === 's') tokens.pop();
+    return tokens;
+  };
+  const cardKindOf = (el) => {
+    let kind = null;
+    const consider = (name) => {
+      const tokens = splitTokens(name);
+      if (!tokens.length) return;
+      const last = tokens[tokens.length - 1];
+      if (specificCardToken.test(last)) kind = 'specific';
+      else if (!kind && genericContainerToken.test(last)) kind = 'generic';
+    };
+    if (el.id) consider(el.id);
+    for (const name of Array.from(el.classList || [])) consider(name);
+    return kind;
+  };
+  const isCardCandidate = (el) => {
+    const tag = el.tagName.toLowerCase();
+    if (nonCardTags.has(tag)) return false;
+    if (baseSet.has(el) || pointerSet.has(el)) return false;
+    if (!isVisible(el)) return false;
+    const kind = cardKindOf(el);
+    if (!kind) return false;
+    const display = (window.getComputedStyle(el).display || '');
+    if (display === 'inline' || display === 'contents') return false;
+    const text = norm(el.innerText);
+    if (!text || text.length > maxCardText) return false;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (vw > 0 && vh > 0 && rect.width > vw * 0.98 && rect.height > vh * 0.6) return false;
+    for (const child of el.querySelectorAll('*')) {
+      if ((baseSet.has(child) || pointerSet.has(child)) && isVisible(child)) return false;
+    }
+    return true;
+  };
+  const specificCards = [];
+  const genericCards = [];
+  for (const el of allNodes) {
+    if (!isCardCandidate(el)) continue;
+    if (cardKindOf(el) === 'specific') specificCards.push(el);
+    else genericCards.push(el);
+  }
+  const cardSet = new Set();
+  const overlapsAcceptedCard = (el) => {
+    for (const other of cardSet) {
+      if (other === el || other.contains(el) || el.contains(other)) return true;
+    }
+    return false;
+  };
+  // Specific cards: outermost wins; nested specific/generic candidates collapse
+  // into their enclosing card. Generic containers: innermost wins, and any
+  // container overlapping an accepted card is skipped.
+  for (const el of specificCards) {
+    if (overlapsAcceptedCard(el)) continue;
+    cardSet.add(el);
+  }
+  for (let index = genericCards.length - 1; index >= 0; index -= 1) {
+    const el = genericCards[index];
+    if (overlapsAcceptedCard(el)) continue;
+    cardSet.add(el);
+  }
   const candidateSet = new Set(baseNodes);
   pointerSet.forEach((el) => candidateSet.add(el));
+  cardSet.forEach((el) => candidateSet.add(el));
   const menuToken = /(?:^|[-_])(?:dropdown|menu|more|overflow|ellipsis)(?:[-_]|$)/i;
   const isMenuTrigger = (el) => {
     if (el.hasAttribute('aria-haspopup')) return true;
@@ -189,57 +276,106 @@ SNAPSHOT_JS = r"""
     }
     return '';
   };
-
-  let scopeRoots = null;
-  if (selector) {
-    let matches;
-    try {
-      matches = Array.from(document.querySelectorAll(selector));
-    } catch (err) {
-      return { error: 'invalid_selector' };
+  const collectState = () => {
+    let scopeRoots = null;
+    if (selector) {
+      let matches;
+      try {
+        matches = Array.from(document.querySelectorAll(selector));
+      } catch (err) {
+        return { error: 'invalid_selector' };
+      }
+      if (!matches.length) return { error: 'selector_not_found' };
+      scopeRoots = matches.filter((root) => !matches.some((other) => other !== root && other.contains(root)));
+      if (!scopeRoots.length) scopeRoots = matches;
     }
-    if (!matches.length) return { error: 'selector_not_found' };
-    scopeRoots = matches.filter((root) => !matches.some((other) => other !== root && other.contains(root)));
-  }
-  const inScope = (el) => !scopeRoots || scopeRoots.some((root) => root === el || root.contains(el));
-
-  const rawItems = [];
-  for (const el of allNodes) {
-    if (!candidateSet.has(el) || !inScope(el) || !isVisible(el)) continue;
-    let role = roleOf(el);
-    if (role === 'hidden') continue;
-    if (!baseSet.has(el) && role === 'generic') role = 'clickable';
-    if (role === 'generic' && (el.hasAttribute('aria-selected') || el.hasAttribute('aria-expanded')
-        || el.hasAttribute('aria-controls') || el.hasAttribute('aria-haspopup'))) {
-      role = 'clickable';
+    const inScope = (el) => !scopeRoots || scopeRoots.some((root) => root === el || root.contains(el));
+    const rawItems = [];
+    for (const el of allNodes) {
+      if (!candidateSet.has(el) || !inScope(el) || !isVisible(el)) continue;
+      let role = roleOf(el);
+      if (role === 'hidden') continue;
+      if (role === 'generic') role = 'clickable';
+      if (role === 'generic' && (el.hasAttribute('aria-selected') || el.hasAttribute('aria-expanded')
+          || el.hasAttribute('aria-controls') || el.hasAttribute('aria-haspopup'))) {
+        role = 'clickable';
+      }
+      if (isMenuTrigger(el) && (role === 'generic' || role === 'clickable')) role = 'button';
+      const tag = el.tagName.toLowerCase();
+      const type = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
+      const item = { role: role, name: accessibleName(el, role).slice(0, maxName) };
+      if (cardSet.has(el)) item.kind = 'card';
+      else if (pointerSet.has(el)) item.kind = 'pointer';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+        if (type !== 'checkbox' && type !== 'radio') {
+          if (type !== 'password' && type !== 'file') {
+            item.value = String(el.value || '').slice(0, 500);
+          }
+        }
+        if (type === 'checkbox' || type === 'radio') item.checked = Boolean(el.checked);
+      }
+      if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') item.disabled = true;
+      if (tag === 'a') {
+        const href = el.getAttribute('href');
+        if (href && !/^javascript:/i.test(href)) item.href = href.slice(0, 500);
+      }
+      if (el.getAttribute('aria-selected') === 'true'
+          || (el.hasAttribute('aria-current') && el.getAttribute('aria-current') !== 'false')) {
+        item.selected = true;
+      }
+      const expanded = el.getAttribute('aria-expanded');
+      if (expanded === 'true' || expanded === 'false') item.expanded = expanded === 'true';
+      if (isMenuTrigger(el)) item.haspopup = true;
+      rawItems.push({ el: el, item: item });
     }
-    if (isMenuTrigger(el) && (role === 'generic' || role === 'clickable')) role = 'button';
-    const tag = el.tagName.toLowerCase();
-    const type = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
-    const item = { role: role, name: accessibleName(el, role).slice(0, maxName) };
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-      if (type !== 'checkbox' && type !== 'radio') {
-        if (type !== 'password' && type !== 'file') {
-          item.value = String(el.value || '').slice(0, 500);
+    return { scopeRoots: scopeRoots, rawItems: rawItems };
+  };
+  const detectPageState = () => {
+    const readyState = document.readyState || 'loading';
+    let loading = readyState !== 'complete';
+    if (!loading) {
+      const busyRoots = [document.documentElement, document.body].filter(Boolean);
+      for (const root of busyRoots) {
+        if (root.getAttribute && root.getAttribute('aria-busy') === 'true' && isVisible(root)) {
+          loading = true;
+          break;
         }
       }
-      if (type === 'checkbox' || type === 'radio') item.checked = Boolean(el.checked);
     }
-    if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') item.disabled = true;
-    if (tag === 'a') {
-      const href = el.getAttribute('href');
-      if (href && !/^javascript:/i.test(href)) item.href = href.slice(0, 500);
+    if (!loading) {
+      const loadingToken = /(?:^|[-_])(?:loading|loader|spinners?|skeletons?|preloader|spin)(?:[-_]|$)/i;
+      for (const el of allNodes) {
+        if (!isVisible(el)) continue;
+        const tag = el.tagName.toLowerCase();
+        if (['script', 'style', 'noscript', 'option', 'optgroup', 'html', 'body'].includes(tag)) continue;
+        const rawClass = el.getAttribute('class') || '';
+        const rawId = el.getAttribute('id') || '';
+        if ((rawClass && loadingToken.test(rawClass)) || (rawId && loadingToken.test(rawId))) {
+          loading = true;
+          break;
+        }
+      }
     }
-    if (el.getAttribute('aria-selected') === 'true'
-        || (el.hasAttribute('aria-current') && el.getAttribute('aria-current') !== 'false')) {
-      item.selected = true;
+    let canvasCount = 0;
+    for (const el of Array.from(document.querySelectorAll('canvas'))) {
+      if (isVisible(el)) canvasCount += 1;
     }
-    const expanded = el.getAttribute('aria-expanded');
-    if (expanded === 'true' || expanded === 'false') item.expanded = expanded === 'true';
-    if (isMenuTrigger(el)) item.haspopup = true;
-    rawItems.push({ el: el, item: item });
-  }
+    return {
+      ready_state: readyState,
+      loading: loading,
+      ready: readyState === 'complete' && !loading,
+      canvas_count: canvasCount,
+      canvas_detected: canvasCount > 0,
+    };
+  };
+"""
 
+_SNAPSHOT_BODY_JS = r"""
+  document.querySelectorAll('[' + refAttr + ']').forEach((el) => el.removeAttribute(refAttr));
+  const state = collectState();
+  if (state.error) return { error: state.error };
+  const scopeRoots = state.scopeRoots;
+  const rawItems = state.rawItems;
   const grepNeedle = grep ? grep.toLowerCase() : null;
   const filtered = grepNeedle
     ? rawItems.filter(({ item }) => {
@@ -252,10 +388,11 @@ SNAPSHOT_JS = r"""
     : rawItems;
   const elementsTruncated = filtered.length > maxElements;
   const elements = [];
-  for (const { el, item } of filtered.slice(0, maxElements)) {
-    const ref = 'e' + (elements.length + 1);
-    el.setAttribute(refAttr, ref);
-    elements.push({ ref: ref, ...item });
+  for (const entry of filtered.slice(0, maxElements)) {
+    const ref = 'e' + (refStart + elements.length);
+    entry.el.setAttribute(refAttr, ref);
+    entry.ref = ref;
+    elements.push({ ref: ref, ...entry.item });
   }
 
   let rawText = '';
@@ -266,15 +403,96 @@ SNAPSHOT_JS = r"""
   }
   let text = rawText;
   let grepMatches = null;
+  let matchedLines = [];
   if (grep) {
     const needle = grep.toLowerCase();
     const lines = rawText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-    const matched = lines.filter((line) => line.toLowerCase().includes(needle));
-    grepMatches = matched.length;
-    text = matched.join('\n');
+    matchedLines = lines.filter((line) => line.toLowerCase().includes(needle));
+    grepMatches = matchedLines.length;
+    text = matchedLines.join('\n');
   }
   const textTruncated = text.length > maxText;
   if (textTruncated) text = text.slice(0, maxText);
+
+  let textHits = null;
+  let grepHint = null;
+  if (grep) {
+    const needleLower = grep.toLowerCase();
+    textHits = [];
+    const usedRefs = new Set();
+    const findEntryForLine = (line) => {
+      const lineLower = line.toLowerCase();
+      let contains = null;
+      for (const entry of filtered) {
+        const name = entry.item.name;
+        if (!name) continue;
+        const lower = name.toLowerCase();
+        if (lower === lineLower) return entry;
+        if (!contains && (lower.includes(lineLower) || lineLower.includes(lower))) contains = entry;
+      }
+      return contains;
+    };
+    for (const line of matchedLines) {
+      const entry = findEntryForLine(line);
+      const hit = {
+        text: line,
+        clickable: Boolean(entry),
+        ref: entry && entry.ref ? entry.ref : null,
+      };
+      textHits.push(hit);
+      if (hit.ref) usedRefs.add(hit.ref);
+    }
+    for (const entry of filtered) {
+      const name = entry.item.name || '';
+      const value = typeof entry.item.value === 'string' ? entry.item.value : '';
+      const nameMatch = name.toLowerCase().includes(needleLower);
+      const valueMatch = value.toLowerCase().includes(needleLower);
+      if (!nameMatch && !valueMatch) continue;
+      const hitText = nameMatch ? name : value;
+      if (entry.ref && usedRefs.has(entry.ref)) continue;
+      const already = textHits.some((hit) => (
+        entry.ref ? hit.ref === entry.ref : hit.clickable && hit.text.toLowerCase() === hitText.toLowerCase()
+      ));
+      if (already) continue;
+      const hit = { text: hitText, clickable: true, ref: entry.ref || null };
+      textHits.push(hit);
+      if (hit.ref) usedRefs.add(hit.ref);
+    }
+    const clickableHits = textHits.filter((hit) => hit.clickable);
+    const plainHits = textHits.filter((hit) => !hit.clickable);
+    const hintParts = [];
+    if (clickableHits.length) {
+      const described = [];
+      const seenDescriptions = new Set();
+      for (const hit of clickableHits) {
+        const key = (hit.ref || '') + '|' + hit.text;
+        if (seenDescriptions.has(key)) continue;
+        seenDescriptions.add(key);
+        const shortened = hit.text.length > 40 ? hit.text.slice(0, 40) + '…' : hit.text;
+        described.push(
+          hit.ref
+            ? '「' + shortened + '」(ref ' + hit.ref + ')'
+            : '「' + shortened + '」(超出 --max-elements 截断，未分配 ref)'
+        );
+        if (described.length >= 3) break;
+      }
+      const firstRefHit = clickableHits.find((hit) => hit.ref);
+      hintParts.push('找到文本「' + grep + '」对应的可点击目标：' + described.join('、') + '。');
+      if (firstRefHit) {
+        hintParts.push('可直接运行 `yt-hw free click --text ' + grep + '` 或 `yt-hw free click --ref ' + firstRefHit.ref + '` 点击。');
+      } else {
+        hintParts.push('匹配元素因超出 --max-elements 截断而未分配 ref；请增大 --max-elements 或缩小 --selector，或直接运行 `yt-hw free click --text ' + grep + '`。');
+      }
+      if (plainHits.length) {
+        hintParts.push('另有 ' + plainHits.length + ' 行匹配文本不可点击；若目标不是上述元素，请用 `yt-hw free shot` 查看后按坐标点击。');
+      }
+    } else if (plainHits.length) {
+      hintParts.push('找到文本「' + grep + '」，但匹配内容不可点击（不在可点击元素或卡片中），无法按 ref 点击；请用 `yt-hw free shot` 查看截图后改用 `yt-hw free click --x/--y` 按坐标点击，或检查内容是否在 iframe 中（`yt-hw free frames`）。');
+    } else {
+      hintParts.push('当前 frame 未找到文本「' + grep + '」；请先运行 `yt-hw free snapshot` 核对文本，或检查内容是否在 iframe 中（`yt-hw free frames`）。');
+    }
+    grepHint = hintParts.join(' ');
+  }
 
   const attentionRules = [
     {
@@ -349,7 +567,8 @@ SNAPSHOT_JS = r"""
     return Array.from(findings.entries()).map(([kind, evidence]) => ({ kind: kind, evidence: evidence }));
   };
 
-  return {
+  const pageState = detectPageState();
+  const result = {
     url: location.href,
     title: document.title || '',
     text: text,
@@ -358,6 +577,98 @@ SNAPSHOT_JS = r"""
     elements_truncated: elementsTruncated,
     grep_matches: grepMatches,
     attention: collectAttention(),
+    ready: pageState.ready,
+    ready_state: pageState.ready_state,
+    loading: pageState.loading,
+    canvas_count: pageState.canvas_count,
+    canvas_detected: pageState.canvas_detected,
   };
-}
+  if (grep) {
+    result.text_hits = textHits;
+    result.grep_hint = grepHint;
+  }
+  return result;
 """
+
+_CLICK_TEXT_BODY_JS = r"""
+  document.querySelectorAll('[' + textTargetAttr + ']').forEach((el) => el.removeAttribute(textTargetAttr));
+  const state = collectState();
+  if (state.error) return { error: state.error };
+  const needle = norm(opts.text).toLowerCase();
+  if (!needle) return { found: false, text_present: false, disabled: false };
+  const isElementDisabled = (el, item) => {
+    if (item.disabled === true || el.disabled === true) return true;
+    if (el.getAttribute('aria-disabled') === 'true') return true;
+    if (typeof el.closest === 'function' && el.closest('[aria-disabled="true"], fieldset[disabled]')) {
+      return true;
+    }
+    return false;
+  };
+  const candidates = [];
+  for (let index = 0; index < state.rawItems.length; index += 1) {
+    const entry = state.rawItems[index];
+    const el = entry.el;
+    const item = entry.item;
+    const nameText = (item.name || '').toLowerCase();
+    const visibleText = norm(el.innerText || '').toLowerCase();
+    const valueText = typeof item.value === 'string' ? item.value.toLowerCase() : '';
+    const inputValue = el.tagName.toLowerCase() === 'input' && typeof el.value === 'string'
+      ? norm(el.value).toLowerCase()
+      : '';
+    const matches = (
+      nameText.includes(needle)
+      || visibleText.includes(needle)
+      || valueText.includes(needle)
+      || inputValue.includes(needle)
+    );
+    if (!matches) continue;
+    const exact = nameText === needle || visibleText === needle || valueText === needle || inputValue === needle;
+    candidates.push({
+      el: el,
+      item: item,
+      index: index,
+      exact: exact,
+      disabled: isElementDisabled(el, item),
+      nameLength: (nameText || visibleText || valueText).length,
+    });
+  }
+  if (!candidates.length) {
+    const bodyText = norm(document.body ? document.body.innerText : '').toLowerCase();
+    return {
+      found: false,
+      text_present: Boolean(bodyText && bodyText.includes(needle)),
+      disabled: false,
+    };
+  }
+  const enabled = candidates.filter((candidate) => !candidate.disabled);
+  if (!enabled.length) {
+    return { found: false, text_present: true, disabled: true };
+  }
+  enabled.sort((a, b) => {
+    if (a.exact !== b.exact) return a.exact ? -1 : 1;
+    if (a.nameLength !== b.nameLength) return a.nameLength - b.nameLength;
+    return a.index - b.index;
+  });
+  const chosen = enabled[0];
+  chosen.el.setAttribute(textTargetAttr, '1');
+  return {
+    found: true,
+    name: chosen.item.name || '',
+    role: chosen.item.role || '',
+    kind: chosen.item.kind || '',
+    exact: chosen.exact,
+  };
+"""
+
+_PAGE_STATE_BODY_JS = r"""
+  return detectPageState();
+"""
+
+_PAGE_READY_BODY_JS = r"""
+  return detectPageState().ready;
+"""
+
+SNAPSHOT_JS = "(options) => {\n" + _COMMON_JS + _SNAPSHOT_BODY_JS + "\n}\n"
+CLICK_TEXT_JS = "(options) => {\n" + _COMMON_JS + _CLICK_TEXT_BODY_JS + "\n}\n"
+PAGE_STATE_JS = "(options) => {\n" + _COMMON_JS + _PAGE_STATE_BODY_JS + "\n}\n"
+PAGE_READY_JS = "(options) => {\n" + _COMMON_JS + _PAGE_READY_BODY_JS + "\n}\n"

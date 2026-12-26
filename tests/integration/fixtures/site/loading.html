@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>加载课件</title>
+  <style>
+    body { font-family: sans-serif; margin: 16px; }
+    #loading-overlay { padding: 24px; border: 1px dashed #888; }
+  </style>
+</head>
+<body>
+  <div id="loading-overlay" class="loading-overlay">正在加载课件…</div>
+  <main id="loaded-content" hidden>
+    <h1>课件已就绪</h1>
+    <p id="ready-text">课件加载完成，可以开始作答。</p>
+  </main>
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      setTimeout(function () {
+        var overlay = document.getElementById('loading-overlay');
+        if (overlay) { overlay.remove(); }
+        document.getElementById('loaded-content').hidden = false;
+        document.title = '课件已就绪';
+      }, 1500);
+    });
+  </script>
+</body>
+</html>

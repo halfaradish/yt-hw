@@ -4,8 +4,12 @@
 
 - Python 3.12 或 3.13（开发机为 3.13）
 - [uv](https://docs.astral.sh/uv/)
-- Google Chrome，或把 `YT_HW_BROWSER_CHANNEL` 设置为实际已安装的 Playwright channel
-  （例如 `msedge`）
+- 浏览器：默认 `YT_HW_BROWSER_CHANNEL=auto`，依次尝试已安装的 Chrome、Edge、系统 Chromium
+  与 Playwright 自带 Chromium；也可以显式指定 `chrome`、`msedge`、`chromium`。默认测试不需要
+  外网；Playwright 自带 Chromium 可用时真实浏览器测试会随默认 `pytest` 运行（只访问本机
+  `127.0.0.1` 夹具），不可用时会干净地 skip（见下文“真实浏览器测试与 Linux 冒烟”）。
+- Linux 下 `login`、`free open` 与需要可见窗口的真实浏览器测试要求图形桌面（`DISPLAY` 或
+  `WAYLAND_DISPLAY`）；无桌面环境可用 `xvfb-run -a` 包一层。
 
 面向使用者的全局安装（`uv tool` / `pipx`）和升级见
 [CLI 参考](cli.md#安装与升级)；本节只说明源码开发环境。用户使用说明在
@@ -17,8 +21,8 @@ uv sync --locked
 uv run yt-hw --help
 ```
 
-默认测试不访问网络、不打开浏览器、不需要真实账号。`live` marker 留给本地只读探测；
-默认 `pytest` 配置排除了它。
+默认测试不访问外网、不需要真实账号；Playwright 自带 Chromium 不可用时也不打开浏览器并
+skip 相关测试。`live` marker 留给本地只读探测；默认 `pytest` 配置排除了它。
 
 ## 检查命令
 
@@ -29,6 +33,31 @@ uv run mypy
 uv run pytest
 uv run lint-imports
 ```
+
+CI（`.github/workflows/ci.yml`）在 `ubuntu-latest`、`windows-latest`、`macos-latest` 上分别用
+Python 3.12 与 3.13 运行以上五项检查；另有 Linux 真实浏览器 job 安装 Playwright Chromium 并在
+`xvfb-run` 下运行真实浏览器测试与 `scripts/linux-smoke.sh`。
+
+## 真实浏览器测试与 Linux 冒烟
+
+真实浏览器测试不需要真实账号或雨课堂网络：它们用 `127.0.0.1` 上的本地夹具页面和临时
+`YT_HW_HOME`。Chromium 无法启动时这些测试会干净地 skip，所以默认 `pytest` 仍可离线通过。
+
+```bash
+uv sync --locked
+uv run playwright install chromium     # Linux 缺系统库时：--with-deps（可能需要 sudo）
+bash scripts/linux-smoke.sh            # 本地离线冒烟；无桌面时用 xvfb-run -a 包一层
+```
+
+`scripts/linux-smoke.sh` 只使用临时目录与 `127.0.0.1` 本地夹具，不访问雨课堂、不使用真实账号
+或已有登录态，并在结束时清理临时目录。它检查：`doctor --json` 的结构化报告、只读/不可写
+状态目录的失败提示、默认 `auto` 浏览器解析与 Playwright Chromium，以及对本地夹具页面的自由
+模式 snapshot 原语（直接驱动 driver/operations，不经过 `free open`，因此不加载平台页面）。
+
+真实浏览器测试位于 `tests/integration/`（夹具站点与 `test_linux_browser_fixtures.py` 等）；
+`tests/integration/` 里的无浏览器检查也随默认 `pytest` 运行。CI 的 Linux 真实浏览器 job 执行
+`uv run playwright install --with-deps chromium` 后，用 `xvfb-run -a` 运行 `bash
+scripts/linux-smoke.sh` 与 `uv run pytest`。
 
 可选的构建检查：
 
@@ -52,6 +81,7 @@ src/yt_hw/
                            library (同步、目录、传统练习分类/资源解码/复习、主动回忆/快照、离线提取/检索/导出)
     results.py             CLI/JSON 边界 DTO
   adapters/
+    browser_env.py          浏览器 channel/可执行文件解析、桌面检查与状态目录可写探测
     font/                  Noto 轮廓索引 + 密文字体解码
     yuketang/              BrowserSession、normalize、YuketangClient；只读 LibraryGateway/懒加载包装/资料解析
     storage/               FileBlobStore（流式写入）、SqliteStateStore、SqliteLibraryStore、迁移与触发器
@@ -66,12 +96,15 @@ src/yt_hw/
   interfaces/cli/main.py   Typer CLI
 tests/
   factories.py, fakes.py   合成数据/内存网关/求解器
+  integration/             本地 HTTP 夹具与真实浏览器测试（Chromium 不可用时 skip）
   library_samples.py       合成 PPTX/OLE 流构造器（不含真实课件）
   library_exercise_samples.py 合成传统练习响应（官方答案/个人尝试/可解码字体与 URL 哨兵）
   contract/                normalize 与 client 契约，全部合成数据
   unit/                    domain、存储、字体、求解器、用案例、CLI
   fixtures/fonts/          OFL 来源的 10 个字形小字体（密文轮换）
 scripts/build_outline_index.py
+scripts/linux-smoke.sh      Linux 离线冒烟（临时 home、doctor、只读 home、浏览器、snapshot 夹具）
+.github/workflows/ci.yml   平台矩阵检查 + Linux Playwright Chromium 真实浏览器 job
 skills/yt-hw-homework/    主控 Agent 的作业 skill（SKILL.md + references/cli-contract.md）
 skills/yt-hw-library/     只读资料库 skill（同步→复习/提取/检索/导出，不提交作业）
 ```
@@ -88,6 +121,11 @@ skills/yt-hw-library/     只读资料库 skill（同步→复习/提取/检索/
   返回的字体复制进仓库。**
 - 新的发布字段或外部依赖要同步更新 `pyproject.toml`、`uv.lock`、本文件与 CHANGELOG。
 - CLI 面向用户的说明保持中文；JSON 键、枚举值、事件名保持英文。
+- 浏览器与状态目录的诊断放在 `adapters/browser_env.py`：它只向 `bootstrap` / `interfaces` 提供
+  浏览器解析、桌面检查和状态目录可写探测；`domain` 与 `application` 不得 import 它。`doctor`
+  的 DTO 仍在 `application/results.py`，由 `bootstrap` 组装；不得把浏览器选择逻辑下放到
+  领域规则或直接写进自由模式 driver。新的 `doctor` 字段必须同步本文件、`docs/cli.md` 与
+  `tests/`。
 - `questions --json`、`--solver agent` 的字段、错误语义与 `skills/yt-hw-homework/`
   中的契约参考必须同步更新；修改 skill 时不要引入新的提交路径或任务存储。
 - skill 的唯一源码在 `skills/yt-hw-homework/`、`skills/yt-hw-library/` 与
@@ -97,7 +135,7 @@ skills/yt-hw-library/     只读资料库 skill（同步→复习/提取/检索/
   `interfaces/cli/free.py` 不得 import `yt_hw.application` 或 `yt_hw.domain.rules.policy`
   （import-linter forbidden contract 强制）；它没有策略、确认、attempt 账本或自动对账，
   不要为了复用流程把默认模式的安全不变量接回来或写进 `state.db`。真实会话/浏览器测试用
-  临时 `YT_HW_HOME`，结束后删除；默认测试只允许本机 Chrome + `page.route`/loopback 夹具，
+   临时 `YT_HW_HOME`，结束后删除；默认测试只允许本机浏览器 + `page.route`/loopback 夹具，
   不访问真实平台。
   默认与自由模式共享 `chrome-profile`，由 `yt_hw.adapters.profile_lock` 的
   `chrome-profile.lock` 保证同一时刻只有一个 `BrowserSession`：新增任何启动 Chromium
@@ -154,8 +192,18 @@ uv run python scripts/build_outline_index.py --font .\NotoSansSC[wght].ttf
 
 ## 常见问题
 
-- **Chrome 启动失败**：确认已安装 Chrome，或用 `YT_HW_BROWSER_CHANNEL=msedge` 选择
-  Playwright 支持的浏览器 channel。产品不会自动下载/安装浏览器。
+- **找不到可用浏览器 / 浏览器启动失败**：先跑 `yt-hw doctor --json`，看
+  `browser_channel_requested`、`browser_channel_resolved`、`browser_executable` 与
+  `playwright_chromium_available`。默认 `auto` 会依次尝试已安装的 Chrome、Edge、系统
+  Chromium 与 Playwright 自带 Chromium；若都没有，执行 `uvx playwright install chromium`
+  （Linux 缺系统库时加 `--with-deps`），或用 `YT_HW_BROWSER_CHANNEL` 显式指定已安装的
+  `chrome`、`msedge`、`chromium`。产品不会静默下载/安装浏览器。
+- **`login` / `free open` 提示需要可见桌面**：Linux 下确认 `DISPLAY` 或 `WAYLAND_DISPLAY`
+  非空；SSH/容器里可改用本机桌面会话运行，或用 `xvfb-run -a` 跑测试/冒烟。默认模式的
+  其他网络命令默认无头，不要求桌面。
+- **`YT_HW_HOME` 不可写**：默认状态目录位于系统用户数据目录；容器、只读挂载或受限权限下
+  设置可写的 `YT_HW_HOME`（不要指向仓库目录）。不可写时命令会在写入前失败并指向
+  `YT_HW_HOME`；`doctor --json` 会返回结构化报告而不是模糊报错。
 - **doctor 登录无效**：运行 `yt-hw login`，本人在可见窗口扫码/完成验证后再试。
   工具不会绕过安全验证。
 - **run 退出 3**：存在 `unknown` 尝试。先 `yt-hw report --json` 和 `yt-hw sync`，

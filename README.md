@@ -2,7 +2,7 @@
 
 在终端里处理雨课堂作业：**全客观题作业**（单选、多选、判断、填空）可查看待办与剩余作答次数，用你选的解法生成答案，在人工确认和安全闸门下提交，并把每一步留在本机可查。**主观题**采用“Agent 起草 → 用户预览并确认 → CLI 单次提交”，确认前不上传、不提交，也没有自动模式。
 
-另有一个与默认模式**并列**的**自由模式**：`yt-hw free open` 打开复用默认登录 profile 的可见 Chrome，加载 `yt-hw-free` skill 的 Agent 用通用页面原语自己读题、看课件、查公告、作答和点提交。它用来处理默认模式没有建模的页面任务，**没有策略闸门、人工确认或自动对账**。默认 CLI/资料库覆盖不了时，Agent 可以先介绍自由模式和风险、请求授权；只有用户明确选择后才执行，详见 [自由模式](docs/free-mode.md)。
+另有一个与默认模式**并列**的**自由模式**：`yt-hw free open` 打开复用默认登录 profile 的可见浏览器窗口，加载 `yt-hw-free` skill 的 Agent 用通用页面原语自己读题、看课件、查公告、作答和点提交。它用来处理默认模式没有建模的页面任务，**没有策略闸门、人工确认或自动对账**。默认 CLI/资料库覆盖不了时，Agent 可以先介绍自由模式和风险、请求授权；只有用户明确选择后才执行，详见 [自由模式](docs/free-mode.md)。
 
 > 仅用于允许此类工具的课程。不保证分数，不绕过人机验证，也不代替你登录。
 
@@ -25,8 +25,23 @@
 
 - 以下边界针对**默认模式**：只处理你本人账号、当前选中的一门课、待办列表中的作业。客观题仍按逐题策略自动提交；主观题必须由你预览并执行 `subjective approve` 后，才能由 CLI 单次提交。仍不处理签到、讨论、考试。自由模式不受这些流程限制，但也因此没有任何自动安全保证，见 [自由模式](docs/free-mode.md)。
 - 只支持 `https://www.yuketang.cn`；接口或状态读不清时会报错或停下，不会猜。
-- 需要 Python 3.12+、[uv](https://docs.astral.sh/uv/) 和 Google Chrome；用 Edge 请设 `YT_HW_BROWSER_CHANNEL=msedge`。
+- 需要 Python 3.12+ 和 [uv](https://docs.astral.sh/uv/)；支持 Windows、macOS 与 Linux。
+- 浏览器默认自动选择（`YT_HW_BROWSER_CHANNEL=auto`）：依次尝试本机已安装的 Google Chrome、Microsoft Edge、系统 Chromium、Playwright 自带 Chromium；都没有时给出可执行的安装提示，而不是只说缺 Chrome。也可以用 `YT_HW_BROWSER_CHANNEL` 显式指定：`chrome` / `msedge` 只使用对应已安装浏览器，`chromium` 只使用 Playwright 自带 Chromium（不回退到系统浏览器）。
+- 首次使用若本机没有可用浏览器，安装 Playwright 自带 Chromium：仓库内执行 `uv run playwright install chromium`，全局安装可用 `uvx playwright install chromium`。Linux 缺系统库时加 `--with-deps`（会调用系统包管理器，可能需要 sudo）。
+- `login` 与 `free open` 会打开可见浏览器窗口，需要图形桌面；Linux 下要求 `DISPLAY` 或 `WAYLAND_DISPLAY` 非空，否则会直接给出明确错误。其他网络命令默认无头运行（`YT_HW_HEADLESS=false` 可改为可见调试）；`free open` 始终可见。
+- 状态目录 `YT_HW_HOME` 必须可写。默认是系统用户数据目录：Windows `%LOCALAPPDATA%\yt-hw`、Linux `~/.local/share/yt-hw`、macOS `~/Library/Application Support/yt-hw`。不可写时命令会立即失败并提示用 `YT_HW_HOME` 指向可写目录。
 - 不做验证码/滑块绕过、多账号、多课程并行、云同步、代理池、常驻定时器、图形界面，也不会改你的 Agent 配置。
+
+### Linux
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"    # uv tool 安装的命令通常在这里；也可用 uv tool update-shell
+uv tool install "git+https://github.com/halfaradish/yt-hw.git"
+uvx playwright install chromium         # 本机没有 Chrome/Edge/Chromium 时；缺系统库加 --with-deps
+yt-hw doctor --json                     # 只读检查状态目录、浏览器解析与登录态
+```
+
+`login` 和 `free open` 需要可见桌面（`DISPLAY` 或 `WAYLAND_DISPLAY`）；其余命令默认无头运行，不要求桌面。若系统没有可用的 Chrome/Edge/Chromium，`doctor` 与错误信息会指出如何安装 Playwright 自带 Chromium。
 
 ## 快速开始
 
@@ -38,10 +53,12 @@ uv tool update-shell    # 仅 PATH 里还没有 yt-hw 时执行
 yt-hw --version
 ```
 
+在 Linux / macOS 终端里，把示例中的 `$env:NAME = "值"` 写成 `export NAME="值"`，把 `.\answers.json` 写成 `./answers.json`。`uv tool install` 后若提示找不到 `yt-hw`，先执行 `export PATH="$HOME/.local/bin:$PATH"` 或 `uv tool update-shell`。
+
 登录、选课、看待办：
 
 ```powershell
-yt-hw login        # 在可见 Chrome 中本人扫码；成功后自动关窗
+yt-hw login        # 在可见浏览器中本人扫码；成功后自动关窗
 yt-hw courses
 yt-hw use <课堂 ID>
 yt-hw plan         # 只读
@@ -113,7 +130,7 @@ yt-hw subjective submit <proposal_id>    # 上传已确认附件并只 POST 一�
 自由模式只用 `YT_HW_HOME/free/`，不会改动默认模式的提交规则与记录。
 
 ```powershell
-yt-hw free open --json        # 可见 Chrome + 共享默认登录 profile；默认未登录时由你本人扫码
+yt-hw free open --json        # 可见浏览器 + 共享默认登录 profile；未登录时由你本人扫码
 yt-hw free snapshot --json    # Agent 看页面文本与可点击的 eN 引用
 yt-hw free snapshot --selector "#grades" --max-chars 2000 --json
 yt-hw free click --ref e3 --json
@@ -127,10 +144,17 @@ yt-hw free close --json
 - 原语还包括 `fill`、`type`、`press`、`scroll`、`wait`、`goto`、`eval`、`status`；都是通用
   浏览器能力，不包含任何雨课堂题型/提交逻辑。完整契约见 [自由模式](docs/free-mode.md) 与
   [skill 契约](skills/yt-hw-free/references/cli-contract.md)。
-- **元素、标签页与 iframe**：`snapshot` 会为课程卡片主体、无角色 tab 等带可见文本的可点击
-  容器补 `role: "clickable"` 的 `eN` 引用与标签，并带当前 `tab_id`、`frame_id`、
-  `frame_count`。卡片右上角的「…」下拉触发器单独列为 `菜单`/`haspopup: true`，不会冒用
-  整卡名称；进课程请点 `clickable` 卡片引用。`snapshot` 支持 `--selector`、`--grep`、
+- **就绪、文本点击与引用失效**：`snapshot` 带 `ready`/`ready_state`/`loading`、
+  `canvas_count`/`canvas_detected` 等状态，`--grep` 还带 `text_hits`/`grep_hint`；加载中
+  可先 `free wait --ready`，画布内容用 `free shot` 查看。`free click --text "作业"` 按可见
+  文本点击，无法点击时会提示改用 `shot` + `--x/--y` 或 `--ref`。`eN` 引用在会话内单调
+  递增、不复用，旧引用在执行时立即报错并提示重新 `snapshot`，不会点到别的元素。
+- **元素、标签页与 iframe**：`snapshot` 会为课程卡片主体、无角色 tab 等带可见文本的
+  `cursor: pointer` 容器补 `role: "clickable"` 的 `eN` 引用与标签，并带当前 `tab_id`、
+  `frame_id`、`frame_count`。没有 pointer 样式、仅靠 class/id 识别的卡片只在内部没有可见
+  控件时作为整卡回退引用；内含按钮时按钮独立成项，嵌套卡片折叠为最外层。卡片右上角的
+  「…」下拉触发器列为 `菜单`/`haspopup: true`，不会冒用整卡名称；进课程请点 `clickable`
+  卡片引用。`snapshot` 支持 `--selector`、`--grep`、
   `--max-chars`、`--max-elements`，避免长页面 12000 字符/300 元素一次倾倒。
   新标签页不会自动跟随，但响应会提示 `new_tabs`；用 `free tabs` 查看、`free tab t2` 切换。
   正文在 iframe 时用 `free frames` 查看并用 `free frame f1` 切换；`goto`/切换 tab 后回到
@@ -138,7 +162,7 @@ yt-hw free close --json
   切换后重新 `snapshot`（旧 `eN` 只对生成它的 frame 有效）。
 - **人工验证/风控提示**：`snapshot` 对可见、在视口内的安全验证、登录过期/登录表单、
   操作频繁等信号返回 `needs_human: true`、`attention` 和中文提示；隐藏/视口外 iframe
-  模板不会触发。看到提示时 skill 要求立即暂停自动操作，由你本人在可见 Chrome 窗口完成，
+  模板不会触发。看到提示时 skill 要求立即暂停自动操作，由你本人在可见浏览器窗口完成，
   不自动解、不绕过、不重复提交。
 - **没有策略闸门、人工确认、attempt 账本或未决提交对账**；点击是否生效要 Agent 自己
   用页面状态确认。`yt-hw report` / `sync` 看不到自由模式的操作，也不会替它对账。
@@ -149,7 +173,7 @@ yt-hw free close --json
   授权，结果不明时停下汇报且**绝不重点击**；登录、滑块、验证码由你本人在可见窗口完成。
   skill 不是沙箱，不遵守规则的 Agent 拦不住，是否使用取决于你信任所用 Agent。
 - **共享登录 profile 的单浏览器锁**：自由模式开着时跑默认命令会得到 `ProfileInUseError`
-  （请先 `yt-hw free close` 或关闭自由窗口）；默认命令或 `login` 开着时 `free open` 会提示
+  （请先 `yt-hw free close` 或关闭自由模式窗口）；默认命令或 `login` 开着时 `free open` 会提示
   等待其结束。不要在用自由模式时退出登录或切换账号；旧 `free-profile/` 不再使用。
 - `yt-hw skill export <skills-dir> --name yt-hw-free` 可导出该 skill。
 - 未能解决的问题不要用自由模式“绕过”默认模式的确认或未决状态；具体边界的完整说明见
@@ -175,7 +199,7 @@ yt-hw library export .\course-materials
 
 ## 数据与隐私
 
-数据都在本机 `YT_HW_HOME`（默认 `%LOCALAPPDATA%\yt-hw`）：`state.db`、`blobs/`、默认与自由模式共享的 `chrome-profile/` 及其 `chrome-profile.lock`，以及自由模式的 `free/sessions/`（会话日志、截图）。里面有登录凭据、题目、答案、提交记录和页面截图，**不要提交或分享**。用 LLM 时只发送当前题目的题面、选项、图片和已有反馈，不发送 Cookie。详见 [CLI 参考 · 数据与隐私](docs/cli.md#数据与隐私)与[自由模式](docs/free-mode.md)。
+数据都在本机 `YT_HW_HOME`（默认是系统用户数据目录：Windows `%LOCALAPPDATA%\yt-hw`、Linux `~/.local/share/yt-hw`、macOS `~/Library/Application Support/yt-hw`）：`state.db`、`blobs/`、默认与自由模式共享的 `chrome-profile/` 及其 `chrome-profile.lock`，以及自由模式的 `free/sessions/`（会话日志、截图）。里面有登录凭据、题目、答案、提交记录和页面截图，**不要提交或分享**。用 LLM 时只发送当前题目的题面、选项、图片和已有反馈，不发送 Cookie。详见 [CLI 参考 · 数据与隐私](docs/cli.md#数据与隐私)与[自由模式](docs/free-mode.md)。
 
 ## 更多文档
 
@@ -185,6 +209,7 @@ yt-hw library export .\course-materials
 - [自由模式：共享登录 profile、命令契约、授权与边界](docs/free-mode.md)
 - [Agent skill：作业](skills/yt-hw-homework/SKILL.md) / [资料库](skills/yt-hw-library/SKILL.md) / [自由模式](skills/yt-hw-free/SKILL.md)
 - [架构与安全不变量](docs/architecture.md)
+- [ADR 0010：浏览器自动选择与可写状态目录](docs/adr/0010-browser-auto-detection-and-writable-home.md)
 - [开发、测试与扩展](docs/development.md)
 - [ADR：设计决策](docs/adr/)
 - [CHANGELOG](CHANGELOG.md)

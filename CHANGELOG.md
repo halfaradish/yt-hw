@@ -8,6 +8,41 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Browser auto-detection and resilient startup (ADR 0010):
+  `YT_HW_BROWSER_CHANNEL` now defaults to `auto`, resolving in order
+  installed Chrome → Edge → system Chromium → Playwright-bundled Chromium and
+  failing with actionable install/channel hints; explicit `chrome`/`msedge`
+  only use the installed browser and `chromium` only uses the bundled build.
+  `login` and `free open` check for a visible Linux desktop
+  (`DISPLAY`/`WAYLAND_DISPLAY`) before launching; unwritable `YT_HW_HOME` now
+  fails fast with a `YT_HW_HOME` hint, and `doctor` gained additive fields
+  (`state_dir_writable`, `state_dir_error`, `browser_channel_requested`,
+  `browser_channel_resolved`, `browser_executable`, `browser_version`,
+  `playwright_chromium_available`, `playwright_chromium_path`, `display`,
+  `wayland_display`, `profile_lock`) plus an unwritable-home report; visible
+  user copy and the shared-profile lock hint now say "浏览器", and README,
+  CLI/architecture/development/free-mode docs and skills describe fallback
+  order, explicit channels and desktop prerequisites.
+- Free-mode navigation, readiness and targeting improvements: element refs
+  are allocated monotonically per session and stale refs fail immediately;
+  `free click --text` clicks a visible-text/clickable-name target;
+  `free wait --ready` waits for `document.readyState` complete with no visible
+  loading overlay; `snapshot` adds `ready`/`ready_state`/`document_state`/
+  `loading`/`ready_hint`/`canvas_count`/`canvas_detected`/`canvas_hint` and,
+  with `--grep`, `text_hits`/`grep_hint`; actions return `url_before`/
+  `url_after`/`navigated`/`page_changed`/`new_tabs`/`active_tab`/
+  `active_tab_id`/`active_frame_id`/`frame_count` plus
+  `frame_reset`/`frame_navigated`/`refs_hint`; `frames` reports `depth` and
+  `frame` accepts a unique name/URL fragment; CLI snapshot rendering and the
+  free-mode docs/skill contract were updated.
+- CI and Linux smoke coverage: `.github/workflows/ci.yml` runs
+  ruff format/check, mypy, import-linter and pytest on
+  ubuntu/windows/macos × Python 3.12/3.13 with `uv sync --locked`, plus a
+  Linux job that installs Playwright Chromium and runs the offline
+  `scripts/linux-smoke.sh` and real-browser tests under `xvfb-run`.
+  `scripts/linux-smoke.sh` uses temporary directories and a local fixture
+  only; it checks `doctor --json` (writable/explicit-chromium/read-only
+  home), structured unwritable-home failures and a driver-level snapshot.
 - Free mode discovery: the `yt-hw-free` skill can now be loaded to assess a task
   when default CLI/library commands cannot cover real-time page work. The Agent
   may proactively explain free mode and its risks (no policy gate/confirmation/
