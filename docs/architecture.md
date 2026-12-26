@@ -404,16 +404,24 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   `free frames`/`free frame` 列出并切换当前标签页的 frame，包含 URL、name、父 frame、
   `visible`/`in_viewport` 与可访问状态。任一操作首次发现的新标签页在响应中带 `new_tabs`
   与 `new_tabs_hint`；`snapshot` 带 `tab_id`/`frame_id`/`frame_url`/`frame_count`，多 frame
-  时带 `frames_hint`。`snapshot` 用当前 frame 内脚本刷新 `data-yt-hw-free-ref` 引用并返回
-  URL、标题、可见文本（≤12000 字符）和可交互元素（≤300 个，密码框不回显）；候选包含
-  原生/ARIA 控件，并以保守启发式加入带短可见文本的 `cursor:pointer` 容器（`role:
-  clickable`）与带 ARIA state 的通用元素，匿名按钮用最近可见祖先文本兜底命名，元素可带
-  `selected`/`expanded`。`shot` 把 PNG 按 sha256 存到会话目录；`click`（当前 frame 引用或
+  时带 `frames_hint`；`frame_visible`/`frame_in_viewport` 区分可见 iframe 与视口外预加载
+  模板。`snapshot` 用当前 frame 内脚本（`adapters/free/snapshot_script.py`）刷新
+  `data-yt-hw-free-ref` 引用并返回 URL、标题、可见文本（默认 ≤12000 字符）和可交互元素
+  （默认 ≤300 个，密码框不回显）；支持 `--selector` 子树、`--grep` 文本/元素过滤以及更低的
+  `--max-chars`/`--max-elements`，响应回显 `filters`，journal 对 selector/grep 只记摘要。
+  候选包含原生/ARIA 控件、带短可见文本的 `cursor:pointer` 容器（`role: clickable`）与带
+  ARIA state 的通用元素；**卡片主体即使含小控件也单独成为可点击引用**，匿名按钮仅在祖先
+  不是可点击候选且没有其它候选时继承文本，菜单触发器命名为 `菜单` 并带 `haspopup`，不再
+  把整卡文字赋给「…」按钮；元素可带 `selected`/`expanded`。`snapshot` 还仅对当前可见且
+  视口内的 frame 做可见文本/DOM 信号启发式，返回 `needs_human`、`attention`
+  （verification/login/risk_control）与 `attention_hint`；隐藏/视口外模板不会触发。
+  `click`/`press`/`eval`/`wait` 使顶层 URL 变化时把嵌套 frame 重置回 `f0` 并带
+  `frame_reset`/`frame_reset_hint`。`shot` 把 PNG 按 sha256 存到会话目录；`click`（当前 frame 引用或
   顶层视口坐标）、`fill`、`type`、`press`、`scroll`、`wait`、`goto`（仅 http/https，重置到
   主 frame）、`eval` 都调用通用 Playwright 能力，不知道任何雨课堂业务语义。原生
   alert/confirm/prompt 仍由 Playwright 默认自动关闭。
 - **记录**：`YT_HW_HOME/free/sessions/<id>/journal.jsonl` 追加每次通过 driver 的调用与
-  会话生命周期事件；`text`/`script`/`selector` 只记长度与 sha256，URL 去 query/fragment，
+  会话生命周期事件；`text`/`script`/`selector`/`grep` 只记长度与 sha256，URL 去 query/fragment，
   截图内容寻址保存。它是尽力而为的工作记录，**不是**可信证据或对账依据。自由模式不读写
   `state.db`、默认 `blobs`、proposals/attempts/outcomes；`report`/`sync` 看不到也不为它
   对账。默认模式也不读取自由模式的日志或截图；按 ADR 0009 共享的只有登录 profile 与它的锁。
@@ -423,8 +431,10 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   锁串行、账本隔离与会话控制通道。用户选择哪个 Agent 就信任它遵守规则。
 - **已知边界**：只处理当前标签页的当前 frame；iframe 用 `free frames`/`free frame` 显式
   切换，不自动遍历/合并 frame，也不展开 shadow DOM。新标签页会被登记并提示，但不自动
-  切换，需要 `free tabs`/`free tab`；`click --x/--y` 始终为顶层视口坐标。元素识别是通用
-  DOM 启发式，不能覆盖所有事件委托控件或页面自定义组件；不处理原生文件上传/下载与原生
+  切换，需要 `free tabs`/`free tab`；`click --x/--y` 始终为顶层视口坐标。元素识别与
+  `attention` 验证/风控识别都是通用 DOM/可见文本启发式，不能覆盖所有事件委托控件、页面
+  自定义组件或反自动化挑战，也可能误报；`needs_human` 的暂停由 skill 规则约束 Agent，
+  不构成代码级安全阻断，也不自动解验证。不处理原生文件上传/下载与原生
   dialog 确认；同一 `YT_HW_HOME` 任一时刻只有一个浏览器会话（默认或自由，由 profile 锁
   保证）；需要可见桌面与 Chrome；若默认 profile 尚未登录，需本人在任一模式窗口扫码一次。
   未解决的缺口应沉淀为默认模式的类型化能力，而不是在自由模式里不断增加专用命令或补偿提交

@@ -40,7 +40,7 @@ class FakeOps:
                 "url": "https://example.invalid/page",
             }
         if op == "snapshot":
-            return {
+            result: dict[str, Any] = {
                 "ok": True,
                 "url": "https://example.invalid/page",
                 "title": "示例页面",
@@ -52,6 +52,26 @@ class FakeOps:
                 ],
                 "elements_truncated": False,
             }
+            if args:
+                result["filters"] = {
+                    "selector": args.get("selector"),
+                    "grep": args.get("grep"),
+                    "max_chars": args.get("max_chars", 12000),
+                    "max_elements": args.get("max_elements", 300),
+                }
+                if args.get("grep") is not None:
+                    result["grep_matches"] = 1
+            if args.get("selector") == "#attention":
+                result["needs_human"] = True
+                result["attention"] = [
+                    {
+                        "kind": "verification",
+                        "message": "检测到可能需要人工完成的安全验证或验证码",
+                        "evidence": ["请完成安全验证"],
+                    }
+                ]
+                result["attention_hint"] = "请立即暂停自动操作，由用户处理。"
+            return result
         if op == "tabs":
             return {
                 "ok": True,
@@ -256,6 +276,70 @@ def test_free_cli_round_trip_against_fake_control_server(
         assert human_snapshot.exit_code == 0
         assert "示例页面" in human_snapshot.stdout
         assert "e1 [button] 提交" in human_snapshot.stdout
+
+        filtered_snapshot = runner.invoke(
+            app,
+            [
+                "free",
+                "snapshot",
+                "--selector",
+                "#grades",
+                "--grep",
+                "成绩",
+                "--max-chars",
+                "500",
+                "--max-elements",
+                "20",
+                "--json",
+            ],
+        )
+        assert filtered_snapshot.exit_code == 0, filtered_snapshot.stdout
+        assert ops.calls[-1] == (
+            "snapshot",
+            {
+                "selector": "#grades",
+                "grep": "成绩",
+                "max_chars": 500,
+                "max_elements": 20,
+            },
+        )
+        filtered_payload = json.loads(filtered_snapshot.stdout)
+        assert filtered_payload["filters"] == {
+            "selector": "#grades",
+            "grep": "成绩",
+            "max_chars": 500,
+            "max_elements": 20,
+        }
+        human_filtered = runner.invoke(
+            app,
+            ["free", "snapshot", "--selector", "#grades", "--grep", "成绩", "--max-chars", "500"],
+        )
+        assert human_filtered.exit_code == 0
+        assert "过滤:" in human_filtered.stdout
+        assert "grep 匹配行: 1" in human_filtered.stdout
+
+        attention_snapshot = runner.invoke(
+            app, ["free", "snapshot", "--selector", "#attention", "--json"]
+        )
+        assert attention_snapshot.exit_code == 0, attention_snapshot.stdout
+        attention_payload = json.loads(attention_snapshot.stdout)
+        assert attention_payload["needs_human"] is True
+        assert attention_payload["attention"][0]["kind"] == "verification"
+        human_attention = runner.invoke(app, ["free", "snapshot", "--selector", "#attention"])
+        assert human_attention.exit_code == 0
+        assert "需要人工处理" in human_attention.stdout
+        assert "暂停" in human_attention.stdout
+
+        bad_chars = runner.invoke(app, ["free", "snapshot", "--max-chars", "99", "--json"])
+        assert bad_chars.exit_code == 2
+        bad_elements = runner.invoke(app, ["free", "snapshot", "--max-elements", "301", "--json"])
+        assert bad_elements.exit_code == 2
+        snapshot_help = runner.invoke(app, ["free", "snapshot", "--help"])
+        assert snapshot_help.exit_code == 0
+        assert "--selector" in snapshot_help.stdout
+        assert "--grep" in snapshot_help.stdout
+        assert "--max-chars" in snapshot_help.stdout
+        assert "--max-elements" in snapshot_help.stdout
 
         click = runner.invoke(
             app,

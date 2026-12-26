@@ -8,10 +8,24 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Free mode M3/M4 plus follow-up fixes:
+  `snapshot` now accepts `--selector`, `--grep`, `--max-chars` and
+  `--max-elements` (echoed in `filters`, counted by `grep_matches`, with
+  selector/grep only hashed in the journal); it also exposes
+  `frame_visible`/`frame_in_viewport` and visible-only `needs_human` /
+  `attention` signals (verification, login, risk control) with a pause hint.
+  Pointer-clickable card bodies are now separate `clickable` refs even when
+  they contain small controls; anonymous controls no longer borrow a whole
+  card's text when their ancestor is a clickable candidate or contains other
+  candidates, and menu triggers are reported as `菜单` with
+  `role: "button"` and `haspopup: true`. Top-level URL changes from inside a
+  nested frame reset the active frame to `f0` and add
+  `frame_reset`/`frame_reset_hint`; skill, CLI contract and docs updated.
 - Free mode M1/M2 snapshot and navigation improvements:
   `snapshot` now recognizes text-bearing `cursor:pointer` containers (for
   example course cards and role-less tabs) as `clickable` elements, labels
-  anonymous icon buttons from their nearest visible card/ancestor text, and
+  anonymous icon buttons from their nearest visible ancestor text when that
+  ancestor is not itself clickable, and
   reports `selected`/`expanded` ARIA state; it also carries `tab_id`,
   `frame_id`, `frame_url` and `frame_count`, with a `frames_hint` when iframes
   exist. Added `yt-hw free tabs|tab` (session tab registry `t1`…, explicit

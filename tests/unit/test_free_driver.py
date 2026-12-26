@@ -258,7 +258,11 @@ _COURSE_FIXTURE = """<!doctype html>
 <html>
 <head>
   <title>Course home</title>
-  <style>.course-card, .tab { cursor: pointer; }</style>
+  <style>
+    .course-card, .tab { cursor: pointer; }
+    .course-card { position: relative; min-height: 72px; padding-right: 48px; }
+    .course-card .icon-btn, .course-card .course-menu { position: absolute; right: 4px; top: 4px; }
+  </style>
 </head>
 <body>
   <div class="tabs">
@@ -269,11 +273,21 @@ _COURSE_FIXTURE = """<!doctype html>
   <div id="tab-out">学习日志</div>
   <div class="course-list">
     <div class="course-card" data-course="汇编程序设计">
-      <span>汇编程序设计</span><span>2026 秋</span>
+      <span>汇编程序设计</span><span>华蓓</span>
     </div>
     <div class="course-card" data-course="数据结构">
       <span>数据结构</span>
       <button class="icon-btn" aria-label=""><svg width="12" height="12"></svg></button>
+    </div>
+    <div class="plain-card" data-course="概率论">
+      <span>概率论</span>
+      <button class="plain-icon" aria-label=""><svg width="12" height="12"></svg></button>
+    </div>
+    <div class="course-card" data-course="操作系统">
+      <span>操作系统</span><span>陈老师</span>
+      <span class="course-menu el-dropdown-link active" aria-label="" aria-haspopup="menu">
+        <svg width="12" height="12"></svg>...
+      </span>
     </div>
   </div>
   <div id="out">none</div>
@@ -291,6 +305,20 @@ _COURSE_FIXTURE = """<!doctype html>
       event.stopPropagation();
       document.getElementById('out').innerText = 'btn:' + el.parentElement.dataset.course;
     }));
+    document.querySelectorAll('.plain-icon').forEach((el) =>
+      el.addEventListener('click', (event) => {
+        event.stopPropagation();
+        document.getElementById('out').innerText =
+          'plain:' + el.closest('.plain-card').dataset.course;
+      })
+    );
+    document.querySelectorAll('.course-menu').forEach((el) =>
+      el.addEventListener('click', (event) => {
+        event.stopPropagation();
+        document.getElementById('out').innerText =
+          'menu:' + el.closest('.course-card').dataset.course;
+      })
+    );
   </script>
 </body>
 </html>
@@ -305,31 +333,197 @@ def test_snapshot_labels_pointer_cards_and_tabs(browser_page: tuple[Page, Path])
     snapshot = driver.snapshot()
     assert snapshot["frame_id"] == "f0"
     assert snapshot["frame_count"] == 1
-    assert all(element["name"] for element in snapshot["elements"])
+    elements = snapshot["elements"]
 
     logbook = _element(snapshot, role="tab", name="学习日志")
     assert logbook.get("selected") is True
     notice = _element(snapshot, role="clickable", name="公告")
     _element(snapshot, role="clickable", name="成绩单")
-    assembly = next(
-        element for element in snapshot["elements"] if "汇编程序设计" in element["name"]
-    )
+    assembly = next(element for element in elements if "汇编程序设计" in element["name"])
     assert assembly["role"] == "clickable"
-    data_structure = _element(snapshot, role="button", name="数据结构")
-    assert sum("数据结构" in element["name"] for element in snapshot["elements"]) == 1
+    assert "华蓓" in assembly["name"]
+    data_structure = _element(snapshot, role="clickable", name="数据结构")
+    anonymous_icon = _element(snapshot, role="button", name="")
+    assert "数据结构" not in anonymous_icon["name"]
+    plain_button = _element(snapshot, role="button", name="概率论")
+    os_card = next(
+        element
+        for element in elements
+        if element["role"] == "clickable" and "操作系统" in element["name"]
+    )
+    menu = next(element for element in elements if element.get("haspopup") is True)
+    assert menu["role"] == "button"
+    assert menu["name"] == "菜单"
+    assert "操作系统" not in menu["name"]
+    assert sum("操作系统" in element["name"] for element in elements) == 1
 
     driver.click(ref=str(assembly["ref"]))
     assert driver.evaluate("document.getElementById('out').innerText") == {
         "result": "selected:汇编程序设计"
     }
     driver.click(ref=str(data_structure["ref"]))
-    assert driver.evaluate("document.getElementById('out').innerText") == {"result": "btn:数据结构"}
+    assert driver.evaluate("document.getElementById('out').innerText") == {
+        "result": "selected:数据结构"
+    }
+    driver.click(ref=str(plain_button["ref"]))
+    assert driver.evaluate("document.getElementById('out').innerText") == {"result": "plain:概率论"}
+    driver.click(ref=str(os_card["ref"]))
+    assert driver.evaluate("document.getElementById('out').innerText") == {
+        "result": "selected:操作系统"
+    }
+    driver.click(ref=str(menu["ref"]))
+    assert driver.evaluate("document.getElementById('out').innerText") == {
+        "result": "menu:操作系统"
+    }
     driver.click(ref=str(notice["ref"]))
     assert driver.evaluate("document.getElementById('tab-out').innerText") == {"result": "公告"}
 
     after = driver.snapshot()
     assert _element(after, role="clickable", name="公告").get("selected") is True
     assert "selected" not in _element(after, role="tab", name="学习日志")
+
+
+def test_snapshot_selector_grep_and_limits(browser_page: tuple[Page, Path]) -> None:
+    page, session_dir = browser_page
+    long_paragraph = "这是一段不会在截断测试中完整显示的长文本。" * 8
+    page.set_content(
+        "<!doctype html><html><head><title>成绩页</title></head><body>"
+        "<h1>成绩单</h1><p>2026 年秋季学期</p>"
+        "<div id='grades'><h2>期中成绩</h2><p>高等数学 92 分</p>"
+        "<p>期末 96 分</p><button class='grade-action'>查看详情</button></div>"
+        "<div id='notices'><p>暂无公告</p><p>Final EXAM schedule</p>"
+        "<button class='notice-action'>返回课程</button></div>"
+        f"<p id='long'>{long_paragraph}</p></body></html>"
+    )
+    driver = _driver(page, session_dir)
+
+    default = driver.snapshot()
+    assert default["filters"] == {
+        "selector": None,
+        "grep": None,
+        "max_chars": 12000,
+        "max_elements": 300,
+    }
+    assert "grep_matches" not in default
+    assert default["frame_visible"] is True
+    assert default["frame_in_viewport"] is True
+    assert "期末 96 分" in default["text"]
+    assert [element["name"] for element in default["elements"]] == ["查看详情", "返回课程"]
+
+    scoped = driver.snapshot(selector="#grades")
+    assert "高等数学 92 分" in scoped["text"]
+    assert "暂无公告" not in scoped["text"]
+    assert [element["name"] for element in scoped["elements"]] == ["查看详情"]
+    assert scoped["filters"]["selector"] == "#grades"
+    assert driver.evaluate(
+        "document.querySelector('.notice-action').hasAttribute('data-yt-hw-free-ref')"
+    ) == {"result": False}
+    assert driver.evaluate(
+        "document.querySelector('.grade-action').hasAttribute('data-yt-hw-free-ref')"
+    ) == {"result": True}
+    only_root = driver.snapshot(selector="button.grade-action")
+    assert [element["name"] for element in only_root["elements"]] == ["查看详情"]
+    assert only_root["text"] == "查看详情"
+
+    grep_lines = driver.snapshot(grep="期末")
+    assert grep_lines["text"] == "期末 96 分"
+    assert grep_lines["grep_matches"] == 1
+    assert grep_lines["elements"] == []
+    assert grep_lines["filters"]["grep"] == "期末"
+    grep_elements = driver.snapshot(grep="查看")
+    assert grep_elements["text"] == "查看详情"
+    assert grep_elements["grep_matches"] == 1
+    assert [element["name"] for element in grep_elements["elements"]] == ["查看详情"]
+    assert driver.snapshot(grep="exam")["text"] == "Final EXAM schedule"
+    combined = driver.snapshot(selector="#notices", grep="EXAM")
+    assert combined["text"] == "Final EXAM schedule"
+    assert combined["elements"] == []
+    assert combined["grep_matches"] == 1
+    empty = driver.snapshot(grep="不存在的关键词")
+    assert empty["text"] == ""
+    assert empty["grep_matches"] == 0
+    assert empty["elements"] == []
+
+    short = driver.snapshot(max_chars=100)
+    assert len(short["text"]) == 100
+    assert short["text_truncated"] is True
+    assert short["filters"]["max_chars"] == 100
+    few = driver.snapshot(max_elements=1)
+    assert [element["name"] for element in few["elements"]] == ["查看详情"]
+    assert few["elements_truncated"] is True
+    assert driver.evaluate(
+        "document.querySelector('.notice-action').hasAttribute('data-yt-hw-free-ref')"
+    ) == {"result": False}
+    two = driver.snapshot(max_elements=2)
+    assert len(two["elements"]) == 2
+    assert two["elements_truncated"] is False
+
+    with pytest.raises(FreeModeError, match="没有匹配"):
+        driver.snapshot(selector="#does-not-exist")
+    with pytest.raises(FreeModeError, match="CSS"):
+        driver.snapshot(selector="#grades[")
+    with pytest.raises(FreeModeError, match="max-chars"):
+        driver.snapshot(max_chars=50)
+    with pytest.raises(FreeModeError, match="max-elements"):
+        driver.snapshot(max_elements=0)
+    with pytest.raises(FreeModeError, match="grep"):
+        driver.snapshot(grep="   ")
+    with pytest.raises(FreeModeError, match="selector"):
+        driver.snapshot(selector="  ")
+
+
+def test_snapshot_reports_only_visible_human_attention(
+    browser_page: tuple[Page, Path],
+) -> None:
+    page, session_dir = browser_page
+    driver = _driver(page, session_dir)
+
+    page.set_content(
+        "<!doctype html><html><body>"
+        "<div class='captcha-box' style='position:fixed; inset:0; background:white'>"
+        "<p>请完成安全验证</p><p>拖动下方滑块完成拼图</p>"
+        "<div class='captcha-slider'>向右滑动</div></div></body></html>"
+    )
+    verification = driver.snapshot()
+    assert verification["needs_human"] is True
+    assert [item["kind"] for item in verification["attention"]] == ["verification"]
+    assert any(
+        "请完成安全验证" in evidence for evidence in verification["attention"][0]["evidence"]
+    )
+    assert "暂停" in verification["attention_hint"]
+    filtered = driver.snapshot(grep="不会匹配的文本")
+    assert filtered["text"] == ""
+    assert filtered["needs_human"] is True
+
+    page.set_content(
+        "<!doctype html><html><body>"
+        "<input type='password' aria-label='密码'><button>登录</button></body></html>"
+    )
+    login = driver.snapshot()
+    assert login["needs_human"] is True
+    assert [item["kind"] for item in login["attention"]] == ["login"]
+
+    page.set_content("<!doctype html><html><body><p>操作过于频繁，请稍后再试</p></body></html>")
+    risk = driver.snapshot()
+    assert risk["needs_human"] is True
+    assert [item["kind"] for item in risk["attention"]] == ["risk_control"]
+
+    page.set_content(
+        "<!doctype html><html><body>"
+        "<p>本章讨论验证码的设计与安全，但不包含任何验证挑战。</p></body></html>"
+    )
+    ordinary = driver.snapshot()
+    assert "needs_human" not in ordinary
+    assert "attention" not in ordinary
+    assert "attention_hint" not in ordinary
+
+    page.set_content(
+        "<!doctype html><html><body><p>正常页面</p>"
+        "<div style='position:absolute; top:-2000px'>请完成安全验证</div></body></html>"
+    )
+    offscreen = driver.snapshot()
+    assert "请完成安全验证" in offscreen["text"]
+    assert "needs_human" not in offscreen
 
 
 _FRAME_FIXTURE = """<!doctype html>
@@ -431,7 +625,50 @@ def test_frames_marks_offscreen_iframe_as_not_in_viewport(
     # the frame content remains readable for diagnosis without treating it as
     # a visible challenge.
     driver.switch_frame("f1")
-    assert "请完成安全验证" in driver.snapshot()["text"]
+    hidden_snapshot = driver.snapshot()
+    assert "请完成安全验证" in hidden_snapshot["text"]
+    assert hidden_snapshot["frame_visible"] is True
+    assert hidden_snapshot["frame_in_viewport"] is False
+    assert "needs_human" not in hidden_snapshot
+
+
+def test_top_level_navigation_from_iframe_resets_active_frame(
+    browser_page: tuple[Page, Path],
+) -> None:
+    page, session_dir = browser_page
+    notice_url = "https://free.test.invalid/notice"
+    page.route(
+        notice_url,
+        lambda route: route.fulfill(
+            status=200,
+            content_type="text/html; charset=utf-8",
+            body="<title>公告</title><body><h1>暂无公告</h1></body>",
+        ),
+    )
+    try:
+        page.set_content(
+            "<!doctype html><html><body>"
+            "<iframe name='studycontent' srcdoc=\""
+            "<a id='top-link' href='https://free.test.invalid/notice' target='_top'>公告</a>"
+            '"></iframe></body></html>'
+        )
+        driver = _driver(page, session_dir)
+        driver.switch_frame("f1")
+        inner = driver.snapshot()
+        assert inner["frame_id"] == "f1"
+        link = _element(inner, role="link", name="公告")
+
+        result = driver.click(ref=str(link["ref"]))
+
+        assert result["clicked"] is True
+        assert result.get("frame_reset") is True
+        page.wait_for_url(notice_url)
+        after = driver.snapshot()
+        assert after["url"] == notice_url
+        assert after["frame_id"] == "f0"
+        assert "暂无公告" in after["text"]
+    finally:
+        page.unroute(notice_url)
 
 
 def test_click_detects_new_tab_and_tab_switch_round_trip(

@@ -57,6 +57,8 @@ attempt 账本、`sync` 对账，也不套用默认模式的安全不变量。�
 yt-hw free open --json          # 可见 Chrome，复用默认登录 profile；未登录时等用户本人扫码
 yt-hw free status --json        # 会话是否在运行；busy=true 表示正忙或暂未响应
 yt-hw free snapshot --json      # URL、标题、可见文本、带 eN 引用的可交互元素
+yt-hw free snapshot --selector "#grades" --max-chars 2000 --json
+yt-hw free snapshot --grep "公告" --max-elements 50 --json
 yt-hw free shot --json          # 截图保存到会话目录，返回本地路径、sha256、字节数
 yt-hw free shot --full-page --json
 yt-hw free click --ref e3 --json
@@ -92,12 +94,19 @@ yt-hw free close --json
 - 用 `snapshot` 的当前结果选元素（eN 引用），不要凭旧截图猜坐标或凭记忆写选择器。DOM 或
   页面变化后旧引用可能失效，重新 `snapshot` 再操作。需要看版式、图片、课件画面时用
   `shot`，再查看返回的本地图片路径。
-- `snapshot` 的 `elements` 既包含原生控件和 ARIA 控件，也可能把带可见文本的课程卡片、
-  tab 等可点击容器列为 `role: "clickable"`；匿名图标按钮的 `name` 可能来自所在卡片文本。
-  `selected: true` / `expanded` 表示页面提供的状态。先按 `name`/`role` 选对了再点；同名或
-  含义不明时 `shot` 或 `eval` 核实。引用只在当前 frame 有效。
-- `snapshot` 的可见文本最多 12000 字符、可交互元素最多 300 个；`text_truncated` /
-  `elements_truncated` 为 true 时用 `shot` 或 `eval` 查看剩余内容。密码框不回显值。
+- `snapshot` 的 `elements` 既包含原生控件和 ARIA 控件，也会把带可见文本的课程卡片、
+  tab 等可点击容器列为 `role: "clickable"`。**进入课程要点名为整张卡片的 `clickable`
+  引用**；`haspopup: true` 或名为 `菜单` 的是卡片右上角的下拉触发器，点它只会弹出
+  「置顶/归档/退出」等菜单。`selected: true` / `expanded` 表示页面提供的状态。只有图标、
+  没有名字的匿名按钮只有在所在容器不是可点击卡片时才可能继承文本；空名控件别凭猜测点。
+  先按 `name`/`role` 选对了再点；同名或含义不明时用 `shot` 或 `eval` 核实。引用只在当前
+  frame 有效。
+- **长页面不要硬吞**：优先用 `snapshot --selector "#区域"` 限定当前 frame 中的 CSS 子树，
+  或 `--grep "关键词"` 只取匹配的文本行及 `name`/`value` 含该关键词的元素；
+  `--max-chars N`（100–12000）与 `--max-elements N`（1–300）可调低上限。响应里的
+  `filters` 回显生效条件，`grep_matches` 是匹配的文本行数；grep 无匹配仍是成功，返回空
+  文本/空元素。`text_truncated` / `elements_truncated` 为 true 时继续收窄 selector/grep
+  或上限，再用 `shot`/`eval` 查局部。密码框不回显值。
 - `click --x/--y` 的坐标始终是顶层页面视口内的 CSS 像素，不随 frame 切换换算；能用
   `--ref` 时优先用 `--ref`。`goto` 只接受 http/https URL，并会回到主 frame `f0`。
 - **新标签页不会自动跟随，但会提示**：`snapshot`/`click` 等成功结果如果带 `new_tabs` /
@@ -105,13 +114,23 @@ yt-hw free close --json
   看不到的新窗口请让用户介入，不要凭记忆定位。原标签页与页面状态仍保留；切换 tab 后要重新
   `snapshot`（当前 frame 重置为 `f0`）。
 - **正文在 iframe 时显式切换 frame**：`snapshot` 带 `frame_id`、`frame_count`，多个 frame 时
-  带 `frames_hint`。若主页面文本/控件明显不完整（例如只有顶栏），运行 `free frames --json`
+  带 `frames_hint`、`frame_visible`、`frame_in_viewport`。若主页面文本/控件明显不完整
+  （例如只有顶栏），运行 `free frames --json`
   查看 `f0` 和 iframe 的 `frame_id`，再用 `free frame fN --json` 切换；接着 `snapshot` 读取
   该 frame。`snapshot`、`eval`、`click --ref`、`fill`、`type`、`press --ref`、`scroll --ref`、
   `wait --selector/--text` 都作用于当前 frame；`free frame f0` 返回主 frame；`goto`/`free tab`
   会重置到 `f0`。不要用 `eval` 找 iframe src 再 `goto` 作为常规绕法（会丢失外层页面上下文）；
   旧 `eN` 引用不能跨 frame 复用，切换后重新 `snapshot`。`free frames` 里 `in_viewport: false`
   的 iframe 可能是页面预加载的隐藏模板，不要把它当成可见弹窗或验证挑战。
+- **切 frame 后又是主页面意味着整页跳转了**：在 `f1`… 内点击顶部 tab 可能触发当前标签页
+  URL 变化。此时 `click`/`press`/`eval`/`wait` 响应会带 `frame_reset: true` 与
+  `frame_reset_hint`，当前 frame 已自动重置为 `f0`；直接重新 `snapshot` 读新页面即可。
+  若正文仍像旧 iframe，核对 `snapshot.frame_id`/`url`，必要时 `free frame f0`。
+- **看到人工验证信号就暂停**：`snapshot` 带 `needs_human: true`、`attention`（kind 为
+  `verification` / `login` / `risk_control`）或 `attention_hint` 时，立即停止所有自动
+  操作，把原因告诉用户并请其在当前可见 Chrome 窗口本人处理登录/验证。不要继续点击、拖
+  滑块、注入脚本或重复提交，也不要切到隐藏 iframe 找“绕过路径”；等用户处理后重新
+  `snapshot` 确认提示消失。没有 `needs_human` 不代表绝对安全，这是可见页面的启发式提示。
 - 原生 `alert`/`confirm`/`prompt` 仍会被浏览器/Playwright 默认自动关闭（不会点确定）；
   依赖原生确认框的操作需要用户亲自处理。`free frames` 里的隐藏 iframe 只说明布局隐藏，
   不代表页面没有其他验证要求。
@@ -150,7 +169,8 @@ yt-hw free close --json
 ## 必须停下来交给人
 
 - 登录二维码/密码、短信或邮件验证、滑块、验证码、任何安全验证：请用户本人在可见窗口里
-  完成。不自动解，不绕过，也不调用其他接口代替。
+  完成。不自动解，不绕过，也不调用其他接口代替。`snapshot` 返回 `needs_human: true` 或
+  `attention` 中任一 kind 时，按这条立即暂停并请用户接管。
 - 页面要求付款、授权、绑定，或修改账号/密码，而它不在用户这次的授权范围内。
 - 页面提示风险警告、次数异常，或要求同意你没有获得的授权。
 - 页面被反自动化拦截或一直无法加载：停下汇报，不换方式硬闯。

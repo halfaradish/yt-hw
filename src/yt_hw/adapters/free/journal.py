@@ -62,8 +62,9 @@ def redact_urls_in_text(text: str) -> str:
 def summarize_args(op: str, args: Mapping[str, Any]) -> dict[str, Any]:
     """Return a journal-safe argument summary.
 
-    Typed text, eval scripts and selectors are represented by length and digest;
-    only non-content arguments are copied verbatim. Url arguments are redacted.
+    Typed text, eval scripts, selectors and grep patterns are represented by
+    length and digest; only non-content arguments are copied verbatim. Url
+    arguments are redacted.
     """
 
     _ = op
@@ -71,12 +72,9 @@ def summarize_args(op: str, args: Mapping[str, Any]) -> dict[str, Any]:
     for key, value in args.items():
         if value is None:
             continue
-        if key in {"text", "script"} and isinstance(value, str):
+        if key in {"text", "script", "selector", "grep"} and isinstance(value, str):
             summary[f"{key}_chars"] = len(value)
             summary[f"{key}_sha256"] = sha256_text(value)
-        elif key == "selector" and isinstance(value, str):
-            summary["selector_chars"] = len(value)
-            summary["selector_sha256"] = sha256_text(value)
         elif key == "url" and isinstance(value, str):
             summary["url"] = redact_url(value)
         else:
@@ -90,12 +88,20 @@ def summarize_result(op: str, result: Mapping[str, Any]) -> dict[str, Any]:
     if op == "snapshot":
         elements = result.get("elements")
         text = result.get("text")
-        return {
+        summary: dict[str, Any] = {
             "elements": len(elements) if isinstance(elements, list) else 0,
             "elements_truncated": bool(result.get("elements_truncated")),
             "text_chars": len(text) if isinstance(text, str) else 0,
             "text_truncated": bool(result.get("text_truncated")),
         }
+        attention = result.get("attention")
+        if isinstance(attention, list) and attention:
+            summary["attention"] = [
+                item["kind"]
+                for item in attention
+                if isinstance(item, dict) and isinstance(item.get("kind"), str)
+            ]
+        return summary
     if op == "shot":
         return {
             "sha256": result.get("sha256"),

@@ -161,6 +161,11 @@ class FreeOperations:
         if "url" not in payload and after is not None:
             payload["url"] = after
         _attach_new_tabs(payload, new_tabs)
+        if result.get("frame_reset") is True:
+            payload["frame_reset_hint"] = (
+                "标签页 URL 已变化，当前 frame 已自动重置为主文档 f0；"
+                "请重新运行 `yt-hw free snapshot` 并核对 frame_id。"
+            )
         if (
             op == "snapshot"
             and isinstance(result.get("frame_count"), int)
@@ -183,7 +188,12 @@ class FreeOperations:
         if op == "frame":
             return self._driver.switch_frame(_required_str(args, "frame_id"))
         if op == "snapshot":
-            return self._driver.snapshot()
+            return self._driver.snapshot(
+                selector=_optional_str(args, "selector"),
+                grep=_optional_str(args, "grep"),
+                max_chars=_optional_int(args, "max_chars"),
+                max_elements=_optional_int(args, "max_elements"),
+            )
         if op == "shot":
             full_page = args.get("full_page", False)
             if not isinstance(full_page, bool):

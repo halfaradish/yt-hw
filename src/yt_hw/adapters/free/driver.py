@@ -20,210 +20,32 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import BrowserContext, Frame, Page
 
+from yt_hw.adapters.free.snapshot_script import SNAPSHOT_JS
 from yt_hw.domain.errors import FreeModeError
 
 ACTION_TIMEOUT_MS = 10_000
 MAX_WAIT_MS = 120_000
 MAX_SCROLL_PIXELS = 20_000
+SNAPSHOT_MIN_CHARS = 100
+SNAPSHOT_MAX_CHARS = 12_000
+SNAPSHOT_MIN_ELEMENTS = 1
+SNAPSHOT_MAX_ELEMENTS = 300
+
+ATTENTION_HINT = (
+    "检测到需要人工处理的页面状态；请立即暂停自动操作，由用户在当前可见 Chrome 窗口中"
+    "完成登录/验证后再重新 snapshot 确认。不要绕过验证、不要自动重试或重复提交。"
+)
+_ATTENTION_MESSAGES = {
+    "verification": "检测到可能需要人工完成的安全验证或验证码",
+    "login": "页面看起来需要重新登录或账号登录",
+    "risk_control": "页面提示访问受限、操作频繁或风控限制",
+}
 
 _ClickButton = Literal["left", "right", "middle"]
 _REF_PATTERN = re.compile(r"^e[1-9][0-9]*$")
 _TAB_PATTERN = re.compile(r"^t[1-9][0-9]*$")
 _FRAME_PATTERN = re.compile(r"^f[0-9]+$")
 _PAGE_EVENT_WAIT_MS = 100
-
-_SNAPSHOT_JS = r"""
-() => {
-  const refAttr = 'data-yt-hw-free-ref';
-  const maxElements = 300;
-  const maxText = 12000;
-  const maxName = 200;
-  const maxAncestorName = 160;
-  const norm = (value) => (value || '').replace(/\s+/g, ' ').trim();
-  document.querySelectorAll('[' + refAttr + ']').forEach((el) => el.removeAttribute(refAttr));
-  const isVisible = (el) => {
-    const style = window.getComputedStyle(el);
-    if (!style || style.display === 'none' || style.visibility === 'hidden'
-        || style.visibility === 'collapse') {
-      return false;
-    }
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  };
-  const labelText = (el) => {
-    if (el.labels && el.labels.length) return norm(el.labels[0].innerText);
-    if (el.id) {
-      const labels = document.querySelectorAll('label[for]');
-      for (const label of labels) {
-        if (label.getAttribute('for') === el.id) return norm(label.innerText);
-      }
-    }
-    const closest = typeof el.closest === 'function' ? el.closest('label') : null;
-    return closest ? norm(closest.innerText) : '';
-  };
-  const ownName = (el) => {
-    const aria = norm(el.getAttribute('aria-label'));
-    if (aria) return aria;
-    const labelledBy = el.getAttribute('aria-labelledby');
-    if (labelledBy) {
-      const parts = labelledBy.split(/\s+/)
-        .map((id) => document.getElementById(id))
-        .filter(Boolean)
-        .map((node) => norm(node.innerText));
-      const joined = norm(parts.join(' '));
-      if (joined) return joined;
-    }
-    const labelled = labelText(el);
-    if (labelled) return labelled;
-    const tag = el.tagName.toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-      const placeholder = norm(el.getAttribute('placeholder'));
-      if (placeholder) return placeholder;
-      const title = norm(el.getAttribute('title'));
-      if (title) return title;
-      if (tag === 'input' && ['button', 'submit', 'reset'].includes(el.type)) {
-        return norm(el.value);
-      }
-      return norm(el.getAttribute('name'));
-    }
-    const text = norm(el.innerText);
-    if (text) return text;
-    const title = norm(el.getAttribute('title'));
-    if (title) return title;
-    return norm(el.getAttribute('alt'));
-  };
-  const ancestorText = (el) => {
-    let node = el.parentElement;
-    let steps = 0;
-    while (node && node !== document.body && node !== document.documentElement && steps < 6) {
-      if (isVisible(node)) {
-        const text = norm(node.innerText);
-        if (text && text.length <= maxAncestorName) return text;
-      }
-      node = node.parentElement;
-      steps += 1;
-    }
-    return '';
-  };
-  const roleOf = (el) => {
-    const explicit = (el.getAttribute('role') || '').trim().split(/\s+/)[0];
-    if (explicit) return explicit;
-    const tag = el.tagName.toLowerCase();
-    if (tag === 'a') return el.hasAttribute('href') ? 'link' : 'generic';
-    if (tag === 'button' || tag === 'summary') return 'button';
-    if (tag === 'select') return 'combobox';
-    if (tag === 'textarea') return 'textbox';
-    if (tag === 'input') {
-      const type = (el.getAttribute('type') || 'text').toLowerCase();
-      if (['button', 'submit', 'reset', 'image'].includes(type)) return 'button';
-      if (type === 'checkbox') return 'checkbox';
-      if (type === 'radio') return 'radio';
-      if (type === 'file') return 'file';
-      if (type === 'range') return 'slider';
-      if (type === 'number') return 'spinbutton';
-      return 'textbox';
-    }
-    if (el.isContentEditable) return 'textbox';
-    return 'generic';
-  };
-  const accessibleName = (el) => {
-    const own = ownName(el);
-    if (own) return own;
-    const role = roleOf(el);
-    const tag = el.tagName.toLowerCase();
-    const fallbackRoles = ['button', 'link', 'tab', 'menuitem', 'option', 'checkbox', 'radio',
-      'switch', 'clickable'];
-    if (tag === 'button' || fallbackRoles.includes(role)) return ancestorText(el);
-    return '';
-  };
-  const interactiveSelector = [
-    'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select', 'summary',
-    '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]', '[role="tab"]',
-    '[role="menuitem"]', '[role="option"]', '[role="switch"]', '[role="textbox"]',
-    '[role="searchbox"]', '[role="combobox"]', '[role="slider"]', '[role="spinbutton"]',
-    '[contenteditable="true"]', '[contenteditable=""]',
-    '[tabindex]:not([tabindex="-1"])', '[onclick]', '[aria-controls]', '[aria-selected]',
-    '[aria-expanded]', '[aria-haspopup]',
-  ].join(',');
-  const isPointerClickable = (el) => {
-    const tag = el.tagName.toLowerCase();
-    if (['html', 'body', 'script', 'style', 'noscript', 'option', 'optgroup'].includes(tag)) {
-      return false;
-    }
-    if (!isVisible(el)) return false;
-    const style = window.getComputedStyle(el);
-    if (!style || style.cursor !== 'pointer') return false;
-    const parent = el.parentElement;
-    if (parent) {
-      const parentStyle = window.getComputedStyle(parent);
-      if (parentStyle && parentStyle.cursor === 'pointer') return false;
-    }
-    if (el.querySelector(interactiveSelector)) return false;
-    const text = norm(el.innerText);
-    if (!text || text.length > maxAncestorName) return false;
-    const rect = el.getBoundingClientRect();
-    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
-    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-    if (vw > 0 && vh > 0 && rect.width > vw * 0.98 && rect.height > vh * 0.6) return false;
-    return true;
-  };
-  const baseNodes = Array.from(document.querySelectorAll(interactiveSelector));
-  const baseSet = new Set(baseNodes);
-  const allNodes = document.body ? Array.from(document.body.querySelectorAll('*')) : [];
-  const seen = new Set();
-  const elements = [];
-  let elementsTruncated = false;
-  for (const el of allNodes) {
-    const isBase = baseSet.has(el);
-    if (!isBase && !isPointerClickable(el)) continue;
-    if (seen.has(el)) continue;
-    seen.add(el);
-    if (!isVisible(el)) continue;
-    let role = roleOf(el);
-    if (role === 'hidden') continue;
-    if (!isBase && role === 'generic') role = 'clickable';
-    if (role === 'generic' && (el.hasAttribute('aria-selected') || el.hasAttribute('aria-expanded')
-        || el.hasAttribute('aria-controls') || el.hasAttribute('aria-haspopup'))) {
-      role = 'clickable';
-    }
-    if (elements.length >= maxElements) { elementsTruncated = true; break; }
-    const ref = 'e' + (elements.length + 1);
-    el.setAttribute(refAttr, ref);
-    const tag = el.tagName.toLowerCase();
-    const type = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
-    const item = { ref: ref, role: role, name: accessibleName(el).slice(0, maxName) };
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-      if (type !== 'checkbox' && type !== 'radio') {
-        if (type !== 'password' && type !== 'file') {
-          item.value = String(el.value || '').slice(0, 500);
-        }
-      }
-      if (type === 'checkbox' || type === 'radio') item.checked = Boolean(el.checked);
-    }
-    if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') item.disabled = true;
-    if (tag === 'a') {
-      const href = el.getAttribute('href');
-      if (href && !/^javascript:/i.test(href)) item.href = href.slice(0, 500);
-    }
-    if (el.getAttribute('aria-selected') === 'true'
-        || (el.hasAttribute('aria-current') && el.getAttribute('aria-current') !== 'false')) {
-      item.selected = true;
-    }
-    const expanded = el.getAttribute('aria-expanded');
-    if (expanded === 'true' || expanded === 'false') item.expanded = expanded === 'true';
-    elements.push(item);
-  }
-  const bodyText = document.body ? document.body.innerText || '' : '';
-  return {
-    url: location.href,
-    title: document.title || '',
-    text: bodyText.slice(0, maxText),
-    text_truncated: bodyText.length > maxText,
-    elements: elements,
-    elements_truncated: elementsTruncated,
-  };
-}
-"""
 
 
 @dataclass(slots=True)
@@ -496,7 +318,7 @@ class FreeBrowserDriver:
             }
         raise FreeModeError(f"找不到 frame {frame_id}；请先运行 yt-hw free frames 查看可用 ID")
 
-    def _settle_pages(self, *, wait_ms: int = 0) -> None:
+    def _settle_pages(self, *, wait_ms: int = 0, before_url: str | None = None) -> bool:
         try:
             page = self._page()
             if wait_ms > 0:
@@ -505,6 +327,18 @@ class FreeBrowserDriver:
             pass
         with contextlib.suppress(FreeModeError):
             self._sync_tabs()
+        if before_url is None or self._active_frame is None:
+            return False
+        try:
+            current_page = self._page()
+            changed = current_page.url != before_url
+        except Exception:
+            return False
+        if not changed:
+            return False
+        was_nested = self._active_frame is not current_page.main_frame
+        self._active_frame = None
+        return was_nested
 
     def _locator(self, ref: str) -> Any:
         if not isinstance(ref, str) or _REF_PATTERN.match(ref) is None:
@@ -513,28 +347,123 @@ class FreeBrowserDriver:
         frame = self._current_frame(page)
         return frame.locator(f'[data-yt-hw-free-ref="{ref}"]')
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(
+        self,
+        *,
+        selector: str | None = None,
+        grep: str | None = None,
+        max_chars: int | None = None,
+        max_elements: int | None = None,
+    ) -> dict[str, Any]:
+        if selector is not None:
+            if not isinstance(selector, str) or not selector.strip():
+                raise FreeModeError("--selector 不能为空")
+            selector = selector.strip()
+        if grep is not None:
+            if not isinstance(grep, str) or not grep.strip():
+                raise FreeModeError("--grep 不能为空")
+            grep = grep.strip()
+        effective_chars = SNAPSHOT_MAX_CHARS if max_chars is None else max_chars
+        if (
+            isinstance(effective_chars, bool)
+            or not isinstance(effective_chars, int)
+            or not SNAPSHOT_MIN_CHARS <= effective_chars <= SNAPSHOT_MAX_CHARS
+        ):
+            raise FreeModeError(
+                f"--max-chars 必须在 {SNAPSHOT_MIN_CHARS} 到 {SNAPSHOT_MAX_CHARS} 之间"
+            )
+        effective_elements = SNAPSHOT_MAX_ELEMENTS if max_elements is None else max_elements
+        if (
+            isinstance(effective_elements, bool)
+            or not isinstance(effective_elements, int)
+            or not SNAPSHOT_MIN_ELEMENTS <= effective_elements <= SNAPSHOT_MAX_ELEMENTS
+        ):
+            raise FreeModeError(
+                f"--max-elements 必须在 {SNAPSHOT_MIN_ELEMENTS} 到 {SNAPSHOT_MAX_ELEMENTS} 之间"
+            )
         page = self._page()
         frame = self._current_frame(page)
-        raw: Any = frame.evaluate(_SNAPSHOT_JS)
+        options = {
+            "selector": selector,
+            "grep": grep,
+            "max_chars": effective_chars,
+            "max_elements": effective_elements,
+        }
+        raw: Any = frame.evaluate(SNAPSHOT_JS, options)
         if not isinstance(raw, dict):
+            raise FreeModeError("读取页面快照失败：页面返回了无法识别的结构")
+        if raw.get("error") == "invalid_selector":
+            raise FreeModeError("--selector 不是有效的 CSS 选择器")
+        if raw.get("error") == "selector_not_found":
+            raise FreeModeError("--selector 没有匹配到任何元素")
+        if raw.get("error"):
             raise FreeModeError("读取页面快照失败：页面返回了无法识别的结构")
         raw_elements = raw.get("elements")
         elements = raw_elements if isinstance(raw_elements, list) else []
         frames = self._frame_list(page)
         active_tab_id = self._active_tab.tab_id if self._active_tab is not None else None
-        return {
+        frame_visible, frame_in_viewport = self._frame_visibility(page, frame)
+        attention: list[dict[str, Any]] = []
+        if frame is page.main_frame or (frame_visible and frame_in_viewport):
+            raw_attention = raw.get("attention")
+            if isinstance(raw_attention, list):
+                seen_kinds: set[str] = set()
+                for entry in raw_attention:
+                    if not isinstance(entry, dict):
+                        continue
+                    kind = entry.get("kind")
+                    if (
+                        not isinstance(kind, str)
+                        or kind not in _ATTENTION_MESSAGES
+                        or kind in seen_kinds
+                    ):
+                        continue
+                    raw_evidence = entry.get("evidence")
+                    evidence = (
+                        [item[:120] for item in raw_evidence if isinstance(item, str)][:4]
+                        if isinstance(raw_evidence, list)
+                        else []
+                    )
+                    attention.append(
+                        {
+                            "kind": kind,
+                            "message": _ATTENTION_MESSAGES[kind],
+                            "evidence": evidence,
+                        }
+                    )
+                    seen_kinds.add(kind)
+        result: dict[str, Any] = {
             "url": page.url,
             "tab_id": active_tab_id,
             "frame_id": self._frame_id_in(frames, frame),
             "frame_url": self._safe_frame_url(frame),
             "frame_count": len(frames),
+            "frame_visible": frame_visible,
+            "frame_in_viewport": frame_in_viewport,
             "title": str(raw.get("title") or ""),
             "text": str(raw.get("text") or ""),
             "text_truncated": bool(raw.get("text_truncated")),
             "elements": elements,
             "elements_truncated": bool(raw.get("elements_truncated")),
+            "filters": {
+                "selector": selector,
+                "grep": grep,
+                "max_chars": effective_chars,
+                "max_elements": effective_elements,
+            },
         }
+        if grep is not None:
+            grep_matches = raw.get("grep_matches")
+            result["grep_matches"] = (
+                grep_matches
+                if isinstance(grep_matches, int) and not isinstance(grep_matches, bool)
+                else 0
+            )
+        if attention:
+            result["needs_human"] = True
+            result["attention"] = attention
+            result["attention_hint"] = ATTENTION_HINT
+        return result
 
     def shot(self, *, full_page: bool = False) -> dict[str, Any]:
         page = self._page()
@@ -569,6 +498,7 @@ class FreeBrowserDriver:
             raise FreeModeError("--button 只能是 left、right 或 middle")
         if count < 1 or count > 3:
             raise FreeModeError("--count 必须在 1 到 3 之间")
+        before_url = page.url
         if ref is not None:
             if x is not None or y is not None:
                 raise FreeModeError("click 只能二选一：--ref，或同时给出 --x 与 --y")
@@ -577,15 +507,21 @@ class FreeBrowserDriver:
                 click_count=count,
                 timeout=self._timeout_ms,
             )
-            self._settle_pages(wait_ms=_PAGE_EVENT_WAIT_MS)
-            return {"clicked": True, "ref": ref}
+            frame_reset = self._settle_pages(wait_ms=_PAGE_EVENT_WAIT_MS, before_url=before_url)
+            payload: dict[str, Any] = {"clicked": True, "ref": ref}
+            if frame_reset:
+                payload["frame_reset"] = True
+            return payload
         if x is None or y is None:
             raise FreeModeError("click 需要 --ref，或同时给出 --x 与 --y")
         if x < 0 or y < 0:
             raise FreeModeError("--x 与 --y 不能为负数")
         page.mouse.click(x, y, button=cast(_ClickButton, button), click_count=count)
-        self._settle_pages(wait_ms=_PAGE_EVENT_WAIT_MS)
-        return {"clicked": True, "x": x, "y": y}
+        frame_reset = self._settle_pages(wait_ms=_PAGE_EVENT_WAIT_MS, before_url=before_url)
+        payload = {"clicked": True, "x": x, "y": y}
+        if frame_reset:
+            payload["frame_reset"] = True
+        return payload
 
     def fill(self, ref: str, text: str) -> dict[str, Any]:
         self._locator(ref).fill(text, timeout=self._timeout_ms)
@@ -599,12 +535,16 @@ class FreeBrowserDriver:
         page = self._page()
         if not key:
             raise FreeModeError("--key 不能为空")
+        before_url = page.url
         if ref is not None:
             self._locator(ref).press(key, timeout=self._timeout_ms)
         else:
             page.keyboard.press(key)
-        self._settle_pages(wait_ms=_PAGE_EVENT_WAIT_MS)
-        return {"pressed": True, "key": key, "ref": ref}
+        frame_reset = self._settle_pages(wait_ms=_PAGE_EVENT_WAIT_MS, before_url=before_url)
+        payload: dict[str, Any] = {"pressed": True, "key": key, "ref": ref}
+        if frame_reset:
+            payload["frame_reset"] = True
+        return payload
 
     def scroll(
         self,
@@ -651,21 +591,30 @@ class FreeBrowserDriver:
         timeout = self._timeout_ms if timeout_ms is None else timeout_ms
         if timeout < 100 or timeout > MAX_WAIT_MS:
             raise FreeModeError(f"--timeout-ms 必须在 100 到 {MAX_WAIT_MS} 之间")
+        before_url = page.url
+
+        def waited_payload(condition: str, **extra: Any) -> dict[str, Any]:
+            frame_reset = self._settle_pages(before_url=before_url)
+            payload: dict[str, Any] = {"waited": True, "condition": condition, **extra}
+            if frame_reset:
+                payload["frame_reset"] = True
+            return payload
+
         if ms is not None:
             if ms < 0 or ms > MAX_WAIT_MS:
                 raise FreeModeError(f"--ms 必须在 0 到 {MAX_WAIT_MS} 之间")
             page.wait_for_timeout(ms)
-            return {"waited": True, "condition": "time", "ms": ms}
+            return waited_payload("time", ms=ms)
         if selector is not None:
             frame.locator(selector).first.wait_for(state="visible", timeout=timeout)
-            return {"waited": True, "condition": "selector"}
+            return waited_payload("selector")
         if text is not None:
             frame.wait_for_function(
                 "(needle) => !!document.body && (document.body.innerText || '').includes(needle)",
                 arg=text,
                 timeout=timeout,
             )
-            return {"waited": True, "condition": "text", "text_length": len(text)}
+            return waited_payload("text", text_length=len(text))
         assert url is not None
         deadline = time.monotonic() + timeout / 1000
         while url not in page.url:
@@ -674,7 +623,7 @@ class FreeBrowserDriver:
                     f"等待 URL 包含 {url!r} 超时（{timeout} ms）；当前 URL：{page.url}"
                 )
             page.wait_for_timeout(100)
-        return {"waited": True, "condition": "url"}
+        return waited_payload("url")
 
     def goto(self, url: str) -> dict[str, Any]:
         page = self._page()
@@ -685,23 +634,33 @@ class FreeBrowserDriver:
             raise FreeModeError("goto 的 URL 无法解析") from exc
         if parts.scheme not in {"http", "https"} or not parts.netloc:
             raise FreeModeError("goto 只接受 http/https URL")
+        had_nested_frame = (
+            self._active_frame is not None and self._active_frame is not page.main_frame
+        )
         page.goto(
             candidate,
             wait_until="domcontentloaded",
             timeout=max(self._timeout_ms * 3, 30_000),
         )
         self._active_frame = None
-        return {"navigated": True, "url": page.url, "title": page.title()}
+        payload: dict[str, Any] = {"navigated": True, "url": page.url, "title": page.title()}
+        if had_nested_frame:
+            payload["frame_reset"] = True
+        return payload
 
     def evaluate(self, script: str) -> dict[str, Any]:
         page = self._page()
         frame = self._current_frame(page)
         if not isinstance(script, str) or not script.strip():
             raise FreeModeError("--script 不能为空")
+        before_url = page.url
         result: Any = frame.evaluate(script)
         try:
             json.dumps(result, ensure_ascii=False)
         except (TypeError, ValueError) as exc:
             raise FreeModeError("eval 的返回值不是可序列化为 JSON 的值") from exc
-        self._settle_pages()
-        return {"result": result}
+        frame_reset = self._settle_pages(before_url=before_url)
+        payload: dict[str, Any] = {"result": result}
+        if frame_reset:
+            payload["frame_reset"] = True
+        return payload

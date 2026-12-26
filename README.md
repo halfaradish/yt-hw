@@ -115,6 +115,7 @@ yt-hw subjective submit <proposal_id>    # 上传已确认附件并只 POST 一�
 ```powershell
 yt-hw free open --json        # 可见 Chrome + 共享默认登录 profile；默认未登录时由你本人扫码
 yt-hw free snapshot --json    # Agent 看页面文本与可点击的 eN 引用
+yt-hw free snapshot --selector "#grades" --max-chars 2000 --json
 yt-hw free click --ref e3 --json
 yt-hw free shot --json        # 看课件/图片；截图存到本机会话目录
 yt-hw free tabs --json        # 新标签页不会自动切换；先看 tab_id，再 free tab t2
@@ -126,11 +127,19 @@ yt-hw free close --json
 - 原语还包括 `fill`、`type`、`press`、`scroll`、`wait`、`goto`、`eval`、`status`；都是通用
   浏览器能力，不包含任何雨课堂题型/提交逻辑。完整契约见 [自由模式](docs/free-mode.md) 与
   [skill 契约](skills/yt-hw-free/references/cli-contract.md)。
-- **元素、标签页与 iframe**：`snapshot` 会为课程卡片、无角色 tab 等带可见文本的可点击容器
-  补 `role: "clickable"` 的 `eN` 引用与标签，并带当前 `tab_id`、`frame_id`、`frame_count`。
+- **元素、标签页与 iframe**：`snapshot` 会为课程卡片主体、无角色 tab 等带可见文本的可点击
+  容器补 `role: "clickable"` 的 `eN` 引用与标签，并带当前 `tab_id`、`frame_id`、
+  `frame_count`。卡片右上角的「…」下拉触发器单独列为 `菜单`/`haspopup: true`，不会冒用
+  整卡名称；进课程请点 `clickable` 卡片引用。`snapshot` 支持 `--selector`、`--grep`、
+  `--max-chars`、`--max-elements`，避免长页面 12000 字符/300 元素一次倾倒。
   新标签页不会自动跟随，但响应会提示 `new_tabs`；用 `free tabs` 查看、`free tab t2` 切换。
   正文在 iframe 时用 `free frames` 查看并用 `free frame f1` 切换；`goto`/切换 tab 后回到
-  主 frame `f0`，切换后重新 `snapshot`（旧 `eN` 只对生成它的 frame 有效）。
+  主 frame `f0`。在 iframe 里点击触发整页 URL 变化时会自动回 `f0` 并提示 `frame_reset`；
+  切换后重新 `snapshot`（旧 `eN` 只对生成它的 frame 有效）。
+- **人工验证/风控提示**：`snapshot` 对可见、在视口内的安全验证、登录过期/登录表单、
+  操作频繁等信号返回 `needs_human: true`、`attention` 和中文提示；隐藏/视口外 iframe
+  模板不会触发。看到提示时 skill 要求立即暂停自动操作，由你本人在可见 Chrome 窗口完成，
+  不自动解、不绕过、不重复提交。
 - **没有策略闸门、人工确认、attempt 账本或未决提交对账**；点击是否生效要 Agent 自己
   用页面状态确认。`yt-hw report` / `sync` 看不到自由模式的操作，也不会替它对账。
 - 授权规则写在 [yt-hw-free skill](skills/yt-hw-free/SKILL.md)：默认只读，提交须用户明确

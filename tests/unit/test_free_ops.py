@@ -19,6 +19,8 @@ class FakeDriver:
         self.next_error: BaseException | None = None
         self.frame_count = 1
         self.pending_new_tabs: list[dict[str, Any]] = []
+        self.frame_reset = False
+        self.attention = False
 
     def _record(self, name: str, **kwargs: Any) -> None:
         self.calls.append((name, kwargs))
@@ -32,9 +34,26 @@ class FakeDriver:
     def is_alive(self) -> bool:
         return True
 
-    def snapshot(self) -> dict[str, Any]:
-        self._record("snapshot")
-        return {
+    def snapshot(
+        self,
+        *,
+        selector: str | None = None,
+        grep: str | None = None,
+        max_chars: int | None = None,
+        max_elements: int | None = None,
+    ) -> dict[str, Any]:
+        options = {
+            key: value
+            for key, value in {
+                "selector": selector,
+                "grep": grep,
+                "max_chars": max_chars,
+                "max_elements": max_elements,
+            }.items()
+            if value is not None
+        }
+        self._record("snapshot", **options)
+        result: dict[str, Any] = {
             "url": self.url,
             "tab_id": "t1",
             "frame_id": "f0",
@@ -46,6 +65,24 @@ class FakeDriver:
             "elements": [{"ref": "e1", "role": "button", "name": "提交"}],
             "elements_truncated": False,
         }
+        if options:
+            result["filters"] = {
+                "selector": selector,
+                "grep": grep,
+                "max_chars": max_chars,
+                "max_elements": max_elements,
+            }
+        if self.attention:
+            result["needs_human"] = True
+            result["attention"] = [
+                {
+                    "kind": "verification",
+                    "message": "检测到可能需要人工完成的安全验证或验证码",
+                    "evidence": ["请完成安全验证"],
+                }
+            ]
+            result["attention_hint"] = "请立即暂停自动操作，由用户处理。"
+        return result
 
     def shot(self, *, full_page: bool = False) -> dict[str, Any]:
         self._record("shot", full_page=full_page)
@@ -67,9 +104,13 @@ class FakeDriver:
         count: int = 1,
     ) -> dict[str, Any]:
         self._record("click", ref=ref, x=x, y=y, button=button, count=count)
-        return (
+        result: dict[str, Any] = (
             {"clicked": True, "ref": ref} if ref is not None else {"clicked": True, "x": x, "y": y}
         )
+        if self.frame_reset:
+            result["frame_reset"] = True
+            self.frame_reset = False
+        return result
 
     def fill(self, ref: str, text: str) -> dict[str, Any]:
         self._record("fill", ref=ref, text=text)
@@ -364,3 +405,66 @@ def test_dispatch_reports_new_tabs_and_frames_hint_without_journaling_urls(
     plain = ops.dispatch("snapshot", {})
     assert "new_tabs" not in plain
     assert "new_tabs_hint" not in plain
+
+
+def test_dispatch_forwards_snapshot_filters_without_journaling_patterns(
+    tmp_path: Path,
+) -> None:
+    ops, driver, journal_path = _operations(tmp_path)
+    selector = "#secret-list"
+    grep = "final answer"
+
+    payload = ops.dispatch(
+        "snapshot",
+        {"selector": selector, "grep": grep, "max_chars": 500, "max_elements": 12},
+    )
+
+    assert payload["ok"] is True
+    assert payload["filters"] == {
+        "selector": selector,
+        "grep": grep,
+        "max_chars": 500,
+        "max_elements": 12,
+    }
+    assert driver.calls[-1] == (
+        "snapshot",
+        {"selector": selector, "grep": grep, "max_chars": 500, "max_elements": 12},
+    )
+    record = _records(journal_path)[-1]
+    assert record["args"] == {
+        "selector_chars": len(selector),
+        "selector_sha256": sha256_text(selector),
+        "grep_chars": len(grep),
+        "grep_sha256": sha256_text(grep),
+        "max_chars": 500,
+        "max_elements": 12,
+    }
+    raw = journal_path.read_text(encoding="utf-8")
+    assert selector not in raw
+    assert grep not in raw
+
+    assert ops.dispatch("snapshot", {"selector": 7})["ok"] is False
+    assert ops.dispatch("snapshot", {"grep": 7})["ok"] is False
+    assert ops.dispatch("snapshot", {"max_chars": "500"})["ok"] is False
+    assert ops.dispatch("snapshot", {"max_elements": True})["ok"] is False
+
+
+def test_dispatch_surfaces_attention_and_frame_reset_hints(tmp_path: Path) -> None:
+    ops, driver, journal_path = _operations(tmp_path)
+    driver.attention = True
+
+    snapshot = ops.dispatch("snapshot", {})
+
+    assert snapshot["needs_human"] is True
+    assert snapshot["attention"][0]["kind"] == "verification"
+    assert "暂停" in snapshot["attention_hint"]
+    assert _records(journal_path)[-1]["summary"]["attention"] == ["verification"]
+
+    driver.frame_reset = True
+    click = ops.dispatch("click", {"ref": "e1"})
+
+    assert click["clicked"] is True
+    assert click["frame_reset"] is True
+    assert "f0" in click["frame_reset_hint"]
+    assert "重新运行" in click["frame_reset_hint"]
+    assert "frame_reset_hint" not in ops.dispatch("click", {"ref": "e1"})

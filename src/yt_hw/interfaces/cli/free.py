@@ -19,6 +19,12 @@ from yt_hw.adapters.free.client import (
     free_session_status,
     open_free_session,
 )
+from yt_hw.adapters.free.driver import (
+    SNAPSHOT_MAX_CHARS,
+    SNAPSHOT_MAX_ELEMENTS,
+    SNAPSHOT_MIN_CHARS,
+    SNAPSHOT_MIN_ELEMENTS,
+)
 from yt_hw.config import load_config
 from yt_hw.interfaces.cli.support import echo_json, execute
 
@@ -198,15 +204,60 @@ def free_frame(
 
 
 @free_app.command("snapshot")
-def free_snapshot(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
+def free_snapshot(
+    selector: str | None = typer.Option(
+        None, "--selector", help="只读取当前 frame 中匹配该 CSS 选择器的子树"
+    ),
+    grep: str | None = typer.Option(
+        None, "--grep", help="只保留包含该文本的行和元素（不区分大小写）"
+    ),
+    max_chars: int | None = typer.Option(
+        None,
+        "--max-chars",
+        min=SNAPSHOT_MIN_CHARS,
+        max=SNAPSHOT_MAX_CHARS,
+        help="文本最大字符数（默认 12000）",
+    ),
+    max_elements: int | None = typer.Option(
+        None,
+        "--max-elements",
+        min=SNAPSHOT_MIN_ELEMENTS,
+        max=SNAPSHOT_MAX_ELEMENTS,
+        help="元素引用最大个数（默认 300）",
+    ),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
     """读取当前标签页/当前 frame：URL、标题、可见文本和带 eN 引用的可交互元素。"""
 
     def render(result: dict[str, Any]) -> None:
+        filters = result.get("filters")
+        if isinstance(filters, dict):
+            bits: list[str] = []
+            if filters.get("selector"):
+                bits.append(f"selector={filters['selector']}")
+            if filters.get("grep"):
+                bits.append(f"grep={filters['grep']}")
+            if filters.get("max_chars") != SNAPSHOT_MAX_CHARS:
+                bits.append(f"max_chars={filters.get('max_chars')}")
+            if filters.get("max_elements") != SNAPSHOT_MAX_ELEMENTS:
+                bits.append(f"max_elements={filters.get('max_elements')}")
+            if bits:
+                typer.echo("过滤: " + "，".join(str(bit) for bit in bits))
+        if isinstance(result.get("grep_matches"), int):
+            typer.echo(f"grep 匹配行: {result['grep_matches']}")
         typer.echo(f"URL: {result.get('url', '')}")
         if result.get("frame_id") and (
             result.get("frame_id") != "f0" or int(result.get("frame_count") or 1) > 1
         ):
             typer.echo(f"Frame: {result.get('frame_id')}（共 {result.get('frame_count')} 个）")
+        attention = result.get("attention")
+        if isinstance(attention, list) and attention:
+            typer.echo("需要人工处理：")
+            for item in attention:
+                if isinstance(item, dict):
+                    typer.echo(f"- {item.get('message', '')}")
+            if result.get("attention_hint"):
+                typer.echo(str(result["attention_hint"]))
         typer.echo(f"标题: {result.get('title', '')}")
         text = result.get("text")
         if isinstance(text, str) and text:
@@ -227,6 +278,8 @@ def free_snapshot(json_mode: bool = typer.Option(False, "--json", help=_JSON_HEL
                     bits.append("selected")
                 if element.get("expanded") is True:
                     bits.append("expanded")
+                if element.get("haspopup") is True:
+                    bits.append("haspopup")
                 if element.get("disabled"):
                     bits.append("disabled")
                 typer.echo("  " + " ".join(bits))
@@ -234,7 +287,15 @@ def free_snapshot(json_mode: bool = typer.Option(False, "--json", help=_JSON_HEL
             typer.echo("（页面元素过多，已截断）")
 
     def action() -> int:
-        return _perform("snapshot", {}, json_mode, render)
+        args = _drop_none(
+            {
+                "selector": selector,
+                "grep": grep,
+                "max_chars": max_chars,
+                "max_elements": max_elements,
+            }
+        )
+        return _perform("snapshot", args, json_mode, render)
 
     execute(json_mode, action)
 

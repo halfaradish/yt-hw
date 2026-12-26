@@ -193,8 +193,12 @@ skill 不是沙箱。用户选择哪个 Agent 就信任它遵守规则；代码�
   eval → goto → close` 做了端到端冒烟（登录页，不触达真实课程/作业）；共享 profile 的
   Cookie 复用与双向锁冲突提示见 ADR 0009 的验证记录。
 
-> 后续修订（M1/M2）：上面“只作用于当前页主文档、不跟随新标签页”的 MVP 边界已被取代。
+> 后续修订（M1–M4）：上面“只作用于当前页主文档、不跟随新标签页”的 MVP 边界已被取代。
 > `snapshot` 增加了带文本可点击容器、匿名控件兜底命名和 `selected`/`expanded`；新增
 > `free tabs`/`free tab` 与 `free frames`/`free frame`。新标签页与 iframe 会被显式列出/
-> 提示，但仍不会自动切换或自动合并读取。当前契约以 [自由模式](../free-mode.md) 和
-> [CLI 契约](../../skills/yt-hw-free/references/cli-contract.md) 为准。
+> 提示，但仍不会自动切换或自动合并读取。后续 M3 增加 `snapshot --selector/--grep/
+> --max-chars/--max-elements`；卡片主体与菜单触发器分开引用，顶层 URL 从嵌套 frame 内
+> 变化时自动重置回 `f0`。M4 增加仅针对可见、视口内的 `needs_human`/`attention` 人工
+> 验证、登录与风控提示（启发式，不阻断命令；skill 要求暂停交由用户处理），并修正 M1
+> 匿名按钮兜底命名曾把整卡文本赋给「…」菜单的问题。当前契约以
+> [自由模式](../free-mode.md) 和 [CLI 契约](../../skills/yt-hw-free/references/cli-contract.md) 为准。
