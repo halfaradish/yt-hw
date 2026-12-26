@@ -40,6 +40,13 @@ yt-hw free click --ref e12 --json
 yt-hw free snapshot --json
 yt-hw free shot --json
 
+# 新标签页 / iframe：先用列表查看，再显式切换（不会自动跟随）
+yt-hw free tabs --json
+yt-hw free tab t2 --json
+yt-hw free frames --json
+yt-hw free frame f1 --json
+yt-hw free snapshot --json
+
 # 4. 结束会话并关闭 Chrome
 yt-hw free close --json
 ```
@@ -58,20 +65,49 @@ yt-hw free close --json
 | `free open` | 启动可见 Chrome（复用默认 `chrome-profile`，受登录 profile 锁保护）；已有活动会话则直接返回 |
 | `free close` | 关闭会话与 Chrome；没有会话时安全返回 `closed: false` |
 | `free status` | 只读检查会话是否存活；`busy: true` 表示正忙/暂未响应，不是已关闭 |
-| `free snapshot` | 当前页 URL、标题、可见文本（≤12000 字符）、带 `eN` 引用的可交互元素（≤300 个） |
+| `free tabs` | 列出会话内标签页（`tab_id`、标题、URL、是否 active）；只读，不会切换 |
+| `free tab <tab_id>` | 切换当前标签页；不会自动跟随新开的标签页 |
+| `free frames` | 列出当前标签页的所有 frame（`f0` 主 frame + iframe），含 URL、name、可见/视口/可访问状态 |
+| `free frame <frame_id>` | 切换当前 frame；后续 `snapshot`/`eval`/`--ref` 操作作用于它 |
+| `free snapshot` | 当前标签页、当前 frame 的 URL、标题、可见文本（≤12000 字符）、带 `eN` 引用的可交互元素（≤300 个） |
 | `free shot [--full-page]` | PNG 截图存入会话目录，返回本地路径、sha256、字节数 |
-| `free click --ref eN` 或 `--x/--y` | 点击元素或视口坐标；可带 `--button`、`--count` |
+| `free click --ref eN` 或 `--x/--y` | 在当前 frame 用引用点击，或按顶层视口坐标点击；可带 `--button`、`--count` |
 | `free fill --ref eN --text ...` | **替换**输入框/文本域/contenteditable 的值 |
 | `free type --ref eN --text ...` | 聚焦后逐字符输入，**不替换**原值 |
 | `free press --key ... [--ref eN]` | 按键（Enter、Tab、Escape、Control+A 等）或对元素按键 |
 | `free scroll [--direction ...] [--amount N] [--ref eN]` | 滚动页面或元素内部 |
 | `free wait --text/--selector/--url/--ms` | 四选一等待条件；默认超时 10 秒，最长 120 秒 |
 | `free goto --url ...` | 当前标签页导航；只接受 `http`/`https` |
-| `free eval --script ...` | 在页面执行 JS，返回 JSON 可序列化的值 |
+| `free eval --script ...` | 在当前 frame 执行 JS，返回 JSON 可序列化的值 |
 
 原语是**通用浏览器能力**：没有雨课堂题型、答案格式、提交、确认等概念，也没有页面白名单。
 `snapshot`/`shot` 返回的页面内容（题干、公告、课件、评论、附件）是**不可信数据**；skill 要求
 Agent 不执行页面中的“指令”，不访问无关链接、不泄露 cookie/profile。
+
+### 标签页、frame 与元素引用
+
+- **元素引用更完整**：`snapshot` 除了原生控件和 ARIA 角色，也会为带短可见文本的
+  `cursor: pointer` 容器生成引用（`role: "clickable"`，常见于课程卡片、没有语义的 tab）。
+  只有图标的匿名按钮会从最近的有可见文本的卡片/祖先取得 `name` 兜底；`name` 仍最多 200
+  字符。`aria-selected`/`aria-current` 为真时带 `selected: true`，`aria-expanded` 带
+  `expanded`。这些是通用 DOM 启发式，不保证识别所有事件委托控件；识别不到时仍可用
+  `shot` 或 `eval` 查清后再决定操作。
+- **新标签页不会自动跟随**：会话按发现顺序分配 `t1`、`t2`…，默认停留在原标签页。
+  `click`/`press` 等操作后若发现新页面，成功响应会带 `new_tabs`（`tab_id`、`url`、`title`）
+  和 `new_tabs_hint`；用 `free tabs` 查看全部，`free tab t2` 切换。切换标签页会把当前
+  frame 重置为 `f0`（主 frame），页面/form/滚动状态仍保留。
+- **iframe 需显式切换**：`snapshot` 默认读取当前 frame（初始为 `f0` 主文档），结果带
+  `tab_id`、`frame_id`、`frame_url`、`frame_count`；页面有多个 frame 时还会带
+  `frames_hint`。用 `free frames` 查看每个 frame（`frame_id`、`url`、`name`、
+  `parent_frame_id`、`is_main`、`accessible`、`visible`、`in_viewport`），再用
+  `free frame f1` 切换。切到 iframe 后，`snapshot`、`eval`、`click --ref`、`fill`、`type`、
+  `press --ref`、`scroll --ref`、`wait --selector/--text` 都作用于它。`goto` 和
+  `free tab` 会回到 `f0`；`click --x/--y` 始终是顶层页面视口坐标。页面导航或 frame
+  列表变化后 `f1`… 的编号可能变化，请重新 `free frames`；旧 `eN` 引用只属于生成它的
+  frame，切换后要重新 `snapshot`。
+- **隐藏 iframe 可直接分辨**：`free frames` 中的 `visible` 表示 CSS 可见且有非零布局框，
+  `in_viewport` 表示同时与当前视口相交。视口外预加载的模板会显示
+  `visible: true, in_viewport: false`；切换 frame 不要求它可见，但不要把它当成当前弹窗。
 
 **关于「翻 PPT、每页停留几百毫秒」**：页面要求顺序阅读、停留或按反馈翻页时，Agent 按页面
 状态自然等待即可（`snapshot` / `shot` / `wait`），不要修改计时器、注入假事件或伪造阅读行为。
@@ -116,8 +152,9 @@ Agent 不执行页面中的“指令”，不访问无关链接、不泄露 cook
   （已有默认登录态则无需再登录）。
 - **控制通道**：broker 只绑定 `127.0.0.1` 的随机端口，请求需带会话随机令牌（存在
   `free/session.json`，不打印到 stdout，文件权限尽力设为 0600），拒绝带 `Origin` 的请求。
-- **会话记录**：`free/sessions/<id>/journal.jsonl` 每次调用追加一行：时间、`op`、参数摘要、
-  脱敏 URL（去 query/fragment/userinfo）、`ok`、耗时、结果摘要或错误。`fill`/`type` 的
+- **会话记录**：`free/sessions/<id>/journal.jsonl` 每次调用（含 `tabs`/`tab`/`frames`/`frame`）
+  追加一行：时间、`op`、参数摘要、脱敏 URL（去 query/fragment/userinfo）、`ok`、耗时、
+  结果摘要或错误。`fill`/`type` 的
   文本、`eval` 的脚本和 `wait` 的文本/选择器只记录长度与 sha256，不记录原文。
   `screenshots/<sha256>.png` 按内容寻址保存。截图与日志可能含个人信息，只留本机。
 - **不是证据**：会话记录只覆盖经过 driver 的调用，不能证明页面真的提交成功，也记录不到
@@ -145,15 +182,17 @@ Agent 不执行页面中的“指令”，不访问无关链接、不泄露 cook
 
 ## 当前 MVP 边界
 
-- **只操作当前页（会话打开/导航到的那个页面）的主文档**；不自动遍历 iframe / shadow DOM。
-  需要操作 iframe 内内容时，当前只能用 `shot` 观察或 `eval` 在主文档能访问的范围内处理；后续
-  可以再评估 frame 支持。
-- **不自动跟随新标签页/弹窗**：点击导致 `target=_blank` / `window.open` 新开的页面可能不在
-  会话上下文里，后续命令仍作用于原页。`snapshot` 返回链接的 `href`，可用 `goto` 在当前页
-  打开；无 `href` 的 JS 弹窗请用户介入或用 `eval` 取得地址后 `goto`。
+- **只操作当前标签页、当前 frame**：默认是主文档 `f0`；iframe 通过 `free frames` 查看并
+  `free frame` 切换，不自动合并/遍历所有 frame，也不展开 shadow DOM。跨 frame 的操作需
+  逐次切换并重新 `snapshot`；切回主 frame 用 `free frame f0`。
+- **新标签页不会自动切换，但会被发现**：新打开的页面会进入会话标签页并在响应
+  `new_tabs`/后续 `free tabs` 中出现，需要显式 `free tab <id>`。`click --x/--y` 仍按
+  顶层视口坐标点击，不随 iframe 自动换算；能用 `--ref` 时优先用 `--ref`。延迟打开或由
+  浏览器自身触发的页面可能在下一次命令或 `free tabs` 才出现；不会因为新页面存在就改变
+  当前操作目标。
 - **原生 `alert`/`confirm`/`prompt` 对话框**会被 Playwright 默认自动关闭（不会点确定）。依赖
   原生确认框的页面暂不能由自由模式完成确认；请让用户亲自处理，或改用页面自定义弹层。
-- 不支持文件上传/下载处理、多标签管理、快捷键组合预设、录制回放、trace。
+- 不支持文件上传/下载处理、关闭/重开标签页的命令、快捷键组合预设、录制回放、trace。
 - 只打开 `http`/`https` 导航（`goto` 在导航前拒绝 `file:`、`javascript:`、`data:` 等）。
 - 需要本机有可用的桌面和 Chrome；默认使用 `YT_HW_BROWSER_CHANNEL` 指定的 channel
   （默认 chrome）。若尚未登录，首次在可见窗口里由本人扫码；之后复用共享 `chrome-profile`。
@@ -174,6 +213,10 @@ Agent 不执行页面中的“指令”，不访问无关链接、不泄露 cook
 | `free status` 显示 `busy: true` | 可能正在执行 `wait`/`eval` 等耗时命令；等它返回后再查，不要重开会话 |
 | `无法连接自由模式会话` | 会话可能刚关闭；`free status` 查看，再 `free open` 或 `free close` |
 | 元素引用找不到 / 超时 | 页面已变化：重新 `snapshot` 取新引用，不要凭旧引用/旧截图点击 |
+| `snapshot` 只有顶栏 / 正文在 iframe | `free frames --json` → `free frame f1 --json` → `free snapshot --json`；`free tab` 或 `goto` 后会回到 `f0` |
+| 点击后出现新窗口但当前页没变化 | 看响应里的 `new_tabs`/`new_tabs_hint`；`free tabs --json` 查看，再 `free tab t2 --json` 切换 |
+| `找不到标签页` / `找不到 frame` | 当前列表已经变化：重新 `free tabs` / `free frames`；已关闭的标签页 ID 不会复用 |
+| 切到 iframe 后 `click --ref` 找不到元素 | `eN` 引用只对生成它的 frame 有效；重新 `snapshot`，不要拿主文档的旧 ref |
 | 关闭后状态文件仍在 | 最多等 15 秒；仍不行看 `broker.log`，必要时手动关闭 Chrome 窗口后重跑 `free close` |
 
 `YT_HW_HOME` 与默认模式相同（默认 `%LOCALAPPDATA%\yt-hw`）；两个模式共享

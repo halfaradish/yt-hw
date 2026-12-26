@@ -108,12 +108,105 @@ def free_status(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)
     execute(json_mode, action)
 
 
+@free_app.command("tabs")
+def free_tabs(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
+    """列出会话中的标签页（只读）；新标签页不会自动切换。"""
+
+    def render(result: dict[str, Any]) -> None:
+        tabs = result.get("tabs")
+        if not isinstance(tabs, list) or not tabs:
+            typer.echo("没有可用标签页。")
+            return
+        for tab in tabs:
+            if not isinstance(tab, dict):
+                continue
+            marker = "* " if tab.get("active") else "  "
+            title = tab.get("title") or "（无标题）"
+            typer.echo(f"{marker}{tab.get('tab_id')}  {title}  {tab.get('url', '')}")
+
+    def action() -> int:
+        return _perform("tabs", {}, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("tab")
+def free_tab(
+    tab_id: str = typer.Argument(..., help="要切换到的标签页 ID，例如 t2；先运行 free tabs 查看"),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """切换当前操作的标签页；不会自动跟随新标签页。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(f"已切换到标签页 {result.get('tab_id')}：{result.get('url', '')}")
+        if result.get("title"):
+            typer.echo(f"标题: {result['title']}")
+
+    def action() -> int:
+        return _perform("tab", {"tab_id": tab_id}, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("frames")
+def free_frames(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
+    """列出当前标签页的所有 frame（含 iframe），以及当前 frame。"""
+
+    def render(result: dict[str, Any]) -> None:
+        frames = result.get("frames")
+        if not isinstance(frames, list) or not frames:
+            typer.echo("没有可用 frame。")
+            return
+        for frame in frames:
+            if not isinstance(frame, dict):
+                continue
+            marker = "* " if frame.get("frame_id") == result.get("active_frame_id") else "  "
+            bits = [f"{marker}{frame.get('frame_id')}"]
+            if frame.get("is_main"):
+                bits.append("[main]")
+            if frame.get("name"):
+                bits.append(str(frame["name"]))
+            if not frame.get("in_viewport"):
+                bits.append("不在视口")
+            if not frame.get("accessible"):
+                bits.append("不可访问")
+            bits.append(str(frame.get("url", "")))
+            typer.echo("  " + "  ".join(bits))
+
+    def action() -> int:
+        return _perform("frames", {}, json_mode, render)
+
+    execute(json_mode, action)
+
+
+@free_app.command("frame")
+def free_frame(
+    frame_id: str = typer.Argument(
+        ..., help="要切换到的 frame ID，例如 f1；先运行 free frames 查看"
+    ),
+    json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """切换当前 frame；随后 snapshot、eval、click --ref 等作用于该 frame。"""
+
+    def render(result: dict[str, Any]) -> None:
+        typer.echo(f"已切换到 frame {result.get('frame_id')}：{result.get('frame_url', '')}")
+
+    def action() -> int:
+        return _perform("frame", {"frame_id": frame_id}, json_mode, render)
+
+    execute(json_mode, action)
+
+
 @free_app.command("snapshot")
 def free_snapshot(json_mode: bool = typer.Option(False, "--json", help=_JSON_HELP)) -> None:
-    """读取当前标签页：URL、标题、可见文本和带 eN 引用的可交互元素。"""
+    """读取当前标签页/当前 frame：URL、标题、可见文本和带 eN 引用的可交互元素。"""
 
     def render(result: dict[str, Any]) -> None:
         typer.echo(f"URL: {result.get('url', '')}")
+        if result.get("frame_id") and (
+            result.get("frame_id") != "f0" or int(result.get("frame_count") or 1) > 1
+        ):
+            typer.echo(f"Frame: {result.get('frame_id')}（共 {result.get('frame_count')} 个）")
         typer.echo(f"标题: {result.get('title', '')}")
         text = result.get("text")
         if isinstance(text, str) and text:
@@ -130,6 +223,10 @@ def free_snapshot(json_mode: bool = typer.Option(False, "--json", help=_JSON_HEL
                     bits.append(f"value={element['value']!r}")
                 if element.get("checked") is True:
                     bits.append("checked")
+                if element.get("selected") is True:
+                    bits.append("selected")
+                if element.get("expanded") is True:
+                    bits.append("expanded")
                 if element.get("disabled"):
                     bits.append("disabled")
                 typer.echo("  " + " ".join(bits))

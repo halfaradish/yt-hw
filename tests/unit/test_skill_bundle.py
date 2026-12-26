@@ -142,6 +142,10 @@ def test_free_skill_is_bundled_listed_and_exportable(tmp_path: Path) -> None:
     assert "只提交一次" in skill_text
     assert "共享" in skill_text
     assert "ProfileInUseError" in skill_text
+    assert "yt-hw free tabs --json" in skill_text
+    assert "yt-hw free frames --json" in skill_text
+    assert "new_tabs" in skill_text
+    assert "free frame fN" in skill_text
     assert "（草稿" not in skill_text
     contract = root / "references" / "cli-contract.md"
     assert contract.is_file()
@@ -150,6 +154,9 @@ def test_free_skill_is_bundled_listed_and_exportable(tmp_path: Path) -> None:
     assert "journal.jsonl" in contract_text
     assert "FreeModeError" in contract_text
     assert "chrome-profile.lock" in contract_text
+    assert "yt-hw free tabs" in contract_text
+    assert "yt-hw free frame" in contract_text
+    assert "frames_hint" in contract_text
 
     destination = tmp_path / "free-agent-skills"
     target = export_bundled_skill(destination, FREE_SKILL_NAME)

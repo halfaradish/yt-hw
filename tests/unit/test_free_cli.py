@@ -52,6 +52,69 @@ class FakeOps:
                 ],
                 "elements_truncated": False,
             }
+        if op == "tabs":
+            return {
+                "ok": True,
+                "tabs": [
+                    {
+                        "tab_id": "t1",
+                        "title": "示例页面",
+                        "url": "https://example.invalid/page",
+                        "active": True,
+                    },
+                    {
+                        "tab_id": "t2",
+                        "title": "公告",
+                        "url": "https://example.invalid/notice",
+                        "active": False,
+                    },
+                ],
+                "active_tab_id": "t1",
+            }
+        if op == "tab":
+            return {
+                "ok": True,
+                "switched": True,
+                "tab_id": args.get("tab_id"),
+                "title": "公告",
+                "url": "https://example.invalid/notice",
+            }
+        if op == "frames":
+            return {
+                "ok": True,
+                "frames": [
+                    {
+                        "frame_id": "f0",
+                        "url": "https://example.invalid/page",
+                        "name": "",
+                        "parent_frame_id": None,
+                        "is_main": True,
+                        "accessible": True,
+                        "visible": True,
+                        "in_viewport": True,
+                    },
+                    {
+                        "frame_id": "f1",
+                        "url": "https://example.invalid/lesson",
+                        "name": "lesson",
+                        "parent_frame_id": "f0",
+                        "is_main": False,
+                        "accessible": True,
+                        "visible": True,
+                        "in_viewport": True,
+                    },
+                ],
+                "active_frame_id": "f0",
+                "tab_id": "t1",
+            }
+        if op == "frame":
+            return {
+                "ok": True,
+                "switched": True,
+                "frame_id": args.get("frame_id"),
+                "frame_url": "https://example.invalid/lesson",
+                "tab_id": "t1",
+            }
         return {"ok": True, "op": op, "args": dict(args)}
 
     def is_alive(self) -> bool:
@@ -81,6 +144,10 @@ def test_free_help_lists_all_public_primitives() -> None:
         "open",
         "close",
         "status",
+        "tabs",
+        "tab",
+        "frames",
+        "frame",
         "snapshot",
         "shot",
         "click",
@@ -197,6 +264,33 @@ def test_free_cli_round_trip_against_fake_control_server(
         assert click.exit_code == 0, click.stdout
         assert json.loads(click.stdout)["ok"] is True
         assert ops.calls[-1] == ("click", {"ref": "e1", "button": "left", "count": 1})
+
+        tabs = runner.invoke(app, ["free", "tabs", "--json"])
+        assert tabs.exit_code == 0, tabs.stdout
+        assert json.loads(tabs.stdout)["tabs"][1]["tab_id"] == "t2"
+        assert ops.calls[-1] == ("tabs", {})
+        human_tabs = runner.invoke(app, ["free", "tabs"])
+        assert human_tabs.exit_code == 0
+        assert "* t1" in human_tabs.stdout
+        assert "t2  公告" in human_tabs.stdout
+
+        tab = runner.invoke(app, ["free", "tab", "t2", "--json"])
+        assert tab.exit_code == 0, tab.stdout
+        assert json.loads(tab.stdout)["tab_id"] == "t2"
+        assert ops.calls[-1] == ("tab", {"tab_id": "t2"})
+
+        frames = runner.invoke(app, ["free", "frames", "--json"])
+        assert frames.exit_code == 0, frames.stdout
+        assert json.loads(frames.stdout)["frames"][1]["name"] == "lesson"
+        assert ops.calls[-1] == ("frames", {})
+        human_frames = runner.invoke(app, ["free", "frames"])
+        assert human_frames.exit_code == 0
+        assert "f1" in human_frames.stdout and "lesson" in human_frames.stdout
+
+        frame = runner.invoke(app, ["free", "frame", "f1", "--json"])
+        assert frame.exit_code == 0, frame.stdout
+        assert json.loads(frame.stdout)["frame_id"] == "f1"
+        assert ops.calls[-1] == ("frame", {"frame_id": "f1"})
 
         fill = runner.invoke(
             app,

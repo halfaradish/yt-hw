@@ -21,6 +21,10 @@ from yt_hw.domain.errors import FreeModeError
 
 _MAX_MESSAGE_CHARS = 600
 _JOURNALED_OPS = {
+    "tabs",
+    "tab",
+    "frames",
+    "frame",
     "snapshot",
     "shot",
     "click",
@@ -122,6 +126,7 @@ class FreeOperations:
         duration_ms = int((time.monotonic() - started) * 1000)
         after = self._driver.current_url()
         url = after or before
+        new_tabs = self._driver.drain_new_tabs()
 
         if failure is not None:
             message = str(failure) or type(failure).__name__
@@ -134,23 +139,49 @@ class FreeOperations:
                 summary=None,
                 error=message,
             )
-            return _error(type(failure).__name__, message)
+            error_payload = _error(type(failure).__name__, message)
+            _attach_new_tabs(error_payload, new_tabs)
+            return error_payload
         assert result is not None
+        summary = summarize_result(op, result)
+        if new_tabs:
+            summary["new_tabs"] = [
+                item["tab_id"] for item in new_tabs if isinstance(item.get("tab_id"), str)
+            ]
         self._record(
             op,
             args,
             ok=True,
             url=url,
             duration_ms=duration_ms,
-            summary=summarize_result(op, result),
+            summary=summary,
             error=None,
         )
         payload: dict[str, Any] = {"ok": True, **result}
         if "url" not in payload and after is not None:
             payload["url"] = after
+        _attach_new_tabs(payload, new_tabs)
+        if (
+            op == "snapshot"
+            and isinstance(result.get("frame_count"), int)
+            and result["frame_count"] > 1
+        ):
+            payload["frames_hint"] = (
+                "当前页面包含多个 frame；如果正文不在当前 frame，运行 `yt-hw free frames` 查看，"
+                "再用 `yt-hw free frame <frame_id>` 切换"
+                "（snapshot/eval/click --ref 作用于当前 frame）。"
+            )
         return payload
 
     def _call(self, op: str, args: Mapping[str, Any]) -> dict[str, Any]:
+        if op == "tabs":
+            return self._driver.tabs()
+        if op == "tab":
+            return self._driver.switch_tab(_required_str(args, "tab_id"))
+        if op == "frames":
+            return self._driver.frames()
+        if op == "frame":
+            return self._driver.switch_frame(_required_str(args, "frame_id"))
         if op == "snapshot":
             return self._driver.snapshot()
         if op == "shot":
@@ -224,3 +255,14 @@ class FreeOperations:
 
 def _error(error_type: str, message: str) -> dict[str, Any]:
     return {"ok": False, "error": {"type": error_type, "message": message}}
+
+
+def _attach_new_tabs(payload: dict[str, Any], new_tabs: list[dict[str, Any]]) -> None:
+    if not new_tabs:
+        return
+    payload["new_tabs"] = new_tabs
+    ids = "、".join(item["tab_id"] for item in new_tabs if isinstance(item.get("tab_id"), str))
+    payload["new_tabs_hint"] = (
+        f"检测到新标签页：{ids}；当前不会自动切换。"
+        "请运行 `yt-hw free tabs` 查看，再用 `yt-hw free tab <tab_id>` 切换。"
+    )

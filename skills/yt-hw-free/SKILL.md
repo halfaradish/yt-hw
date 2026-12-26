@@ -69,6 +69,10 @@ yt-hw free wait --text "已提交" --timeout-ms 5000 --json
 yt-hw free wait --selector "#result" --timeout-ms 5000 --json
 yt-hw free wait --url "/result" --timeout-ms 5000 --json
 yt-hw free wait --ms 300 --json
+yt-hw free tabs --json                          # 列出标签页，不会自动切换
+yt-hw free tab t2 --json                        # 切到 t2；当前 frame 重置为 f0
+yt-hw free frames --json                        # 列出当前标签页的所有 frame
+yt-hw free frame f1 --json                      # 切到 iframe；随后 snapshot/eval/ref 作用于它
 yt-hw free goto --url "https://www.yuketang.cn/..." --json
 yt-hw free eval --script "document.title" --json
 yt-hw free close --json
@@ -88,13 +92,29 @@ yt-hw free close --json
 - 用 `snapshot` 的当前结果选元素（eN 引用），不要凭旧截图猜坐标或凭记忆写选择器。DOM 或
   页面变化后旧引用可能失效，重新 `snapshot` 再操作。需要看版式、图片、课件画面时用
   `shot`，再查看返回的本地图片路径。
+- `snapshot` 的 `elements` 既包含原生控件和 ARIA 控件，也可能把带可见文本的课程卡片、
+  tab 等可点击容器列为 `role: "clickable"`；匿名图标按钮的 `name` 可能来自所在卡片文本。
+  `selected: true` / `expanded` 表示页面提供的状态。先按 `name`/`role` 选对了再点；同名或
+  含义不明时 `shot` 或 `eval` 核实。引用只在当前 frame 有效。
 - `snapshot` 的可见文本最多 12000 字符、可交互元素最多 300 个；`text_truncated` /
   `elements_truncated` 为 true 时用 `shot` 或 `eval` 查看剩余内容。密码框不回显值。
-- `click --x/--y` 的坐标是当前视口内的 CSS 像素。`goto` 只接受 http/https URL。
-- **只操作会话当前页**：点击新开的标签页/弹窗不会自动跟随，后续 `snapshot` 可能仍是原页。
-  `snapshot` 的链接带 `href`，可以用 `goto --url` 在当前页打开同一地址；没有 `href` 的
-  JS 新窗口请让用户介入，或在 `eval` 里拿到地址后 `goto`。原生 `alert`/`confirm`/`prompt`
-  会被自动关闭，依赖原生确认框的操作需要用户亲自处理。
+- `click --x/--y` 的坐标始终是顶层页面视口内的 CSS 像素，不随 frame 切换换算；能用
+  `--ref` 时优先用 `--ref`。`goto` 只接受 http/https URL，并会回到主 frame `f0`。
+- **新标签页不会自动跟随，但会提示**：`snapshot`/`click` 等成功结果如果带 `new_tabs` /
+  `new_tabs_hint`，先用 `free tabs --json` 看全部，再用 `free tab tN --json` 切换；`free tabs`
+  看不到的新窗口请让用户介入，不要凭记忆定位。原标签页与页面状态仍保留；切换 tab 后要重新
+  `snapshot`（当前 frame 重置为 `f0`）。
+- **正文在 iframe 时显式切换 frame**：`snapshot` 带 `frame_id`、`frame_count`，多个 frame 时
+  带 `frames_hint`。若主页面文本/控件明显不完整（例如只有顶栏），运行 `free frames --json`
+  查看 `f0` 和 iframe 的 `frame_id`，再用 `free frame fN --json` 切换；接着 `snapshot` 读取
+  该 frame。`snapshot`、`eval`、`click --ref`、`fill`、`type`、`press --ref`、`scroll --ref`、
+  `wait --selector/--text` 都作用于当前 frame；`free frame f0` 返回主 frame；`goto`/`free tab`
+  会重置到 `f0`。不要用 `eval` 找 iframe src 再 `goto` 作为常规绕法（会丢失外层页面上下文）；
+  旧 `eN` 引用不能跨 frame 复用，切换后重新 `snapshot`。`free frames` 里 `in_viewport: false`
+  的 iframe 可能是页面预加载的隐藏模板，不要把它当成可见弹窗或验证挑战。
+- 原生 `alert`/`confirm`/`prompt` 仍会被浏览器/Playwright 默认自动关闭（不会点确定）；
+  依赖原生确认框的操作需要用户亲自处理。`free frames` 里的隐藏 iframe 只说明布局隐藏，
+  不代表页面没有其他验证要求。
 - 读取页面内状态、或页面的可见控件不够用时，可以用 `eval`；`eval` 必须返回 JSON 可序列化
   的值，不修改页面状态也可以直接读。优先走页面自己的可见控件，任何动作之后都要再看页面
   确认效果。

@@ -105,6 +105,19 @@ def summarize_result(op: str, result: Mapping[str, Any]) -> dict[str, Any]:
     if op == "goto":
         title = result.get("title")
         return {"title_chars": len(title) if isinstance(title, str) else 0}
+    if op == "tabs":
+        tabs = result.get("tabs")
+        return {
+            "tabs": len(tabs) if isinstance(tabs, list) else 0,
+            "active_tab_id": result.get("active_tab_id"),
+        }
+    if op == "frames":
+        frames = result.get("frames")
+        return {
+            "frames": len(frames) if isinstance(frames, list) else 0,
+            "active_frame_id": result.get("active_frame_id"),
+            "tab_id": result.get("tab_id"),
+        }
     if op == "eval":
         try:
             encoded = json.dumps(result.get("result"), ensure_ascii=False)

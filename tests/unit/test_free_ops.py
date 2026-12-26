@@ -17,6 +17,8 @@ class FakeDriver:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.url = "https://example.invalid/page?token=secret"
         self.next_error: BaseException | None = None
+        self.frame_count = 1
+        self.pending_new_tabs: list[dict[str, Any]] = []
 
     def _record(self, name: str, **kwargs: Any) -> None:
         self.calls.append((name, kwargs))
@@ -34,6 +36,10 @@ class FakeDriver:
         self._record("snapshot")
         return {
             "url": self.url,
+            "tab_id": "t1",
+            "frame_id": "f0",
+            "frame_url": self.url,
+            "frame_count": self.frame_count,
             "title": "Example",
             "text": "secret page text",
             "text_truncated": False,
@@ -101,6 +107,56 @@ class FakeDriver:
     def evaluate(self, script: str) -> dict[str, Any]:
         self._record("eval", script=script)
         return {"result": {"deep": "x" * 5000}}
+
+    def tabs(self) -> dict[str, Any]:
+        self._record("tabs")
+        return {
+            "tabs": [
+                {
+                    "tab_id": "t1",
+                    "title": "Example",
+                    "url": self.url,
+                    "active": True,
+                }
+            ],
+            "active_tab_id": "t1",
+        }
+
+    def switch_tab(self, tab_id: str) -> dict[str, Any]:
+        self._record("tab", tab_id=tab_id)
+        return {"switched": True, "tab_id": tab_id, "url": self.url, "title": "Example"}
+
+    def frames(self) -> dict[str, Any]:
+        self._record("frames")
+        return {
+            "frames": [
+                {
+                    "frame_id": "f0",
+                    "url": self.url,
+                    "name": "",
+                    "parent_frame_id": None,
+                    "is_main": True,
+                    "accessible": True,
+                    "visible": True,
+                    "in_viewport": True,
+                }
+            ],
+            "active_frame_id": "f0",
+            "tab_id": "t1",
+        }
+
+    def switch_frame(self, frame_id: str) -> dict[str, Any]:
+        self._record("frame", frame_id=frame_id)
+        return {
+            "switched": True,
+            "frame_id": frame_id,
+            "frame_url": self.url,
+            "tab_id": "t1",
+        }
+
+    def drain_new_tabs(self) -> list[dict[str, Any]]:
+        pending, self.pending_new_tabs = self.pending_new_tabs, []
+        return pending
 
 
 def _operations(tmp_path: Path) -> tuple[FreeOperations, FakeDriver, Path]:
@@ -248,3 +304,63 @@ def test_dispatch_routes_every_primitive_to_driver(tmp_path: Path) -> None:
     assert driver.calls[1][1]["button"] == "right"
     assert driver.calls[1][1]["count"] == 2
     assert driver.calls[8] == ("goto", {"url": "https://example.invalid/next"})
+
+
+def test_dispatch_routes_tabs_and_frames_and_requires_ids(tmp_path: Path) -> None:
+    ops, driver, journal_path = _operations(tmp_path)
+
+    tabs = ops.dispatch("tabs", {})
+    assert tabs["ok"] is True
+    assert tabs["tabs"][0]["tab_id"] == "t1"
+    assert ops.dispatch("tab", {"tab_id": "t2"})["tab_id"] == "t2"
+    assert ops.dispatch("frames", {})["frames"][0]["frame_id"] == "f0"
+    assert ops.dispatch("frame", {"frame_id": "f1"})["frame_id"] == "f1"
+    assert [call[0] for call in driver.calls] == ["tabs", "tab", "frames", "frame"]
+    records = _records(journal_path)
+    assert records[0]["summary"] == {"tabs": 1, "active_tab_id": "t1"}
+    assert records[2]["summary"] == {
+        "frames": 1,
+        "active_frame_id": "f0",
+        "tab_id": "t1",
+    }
+
+    assert ops.dispatch("tab", {})["ok"] is False
+    assert "tab_id" in ops.dispatch("tab", {})["error"]["message"]
+    assert ops.dispatch("frame", {"frame_id": 7})["ok"] is False
+    assert "frame_id" in ops.dispatch("frame", {"frame_id": 7})["error"]["message"]
+
+
+def test_dispatch_reports_new_tabs_and_frames_hint_without_journaling_urls(
+    tmp_path: Path,
+) -> None:
+    ops, driver, journal_path = _operations(tmp_path)
+    driver.frame_count = 2
+    driver.pending_new_tabs = [
+        {
+            "tab_id": "t2",
+            "url": "https://example.invalid/notice?token=secret",
+            "title": "公告",
+        }
+    ]
+
+    payload = ops.dispatch("snapshot", {})
+
+    assert payload["ok"] is True
+    assert payload["new_tabs"] == [
+        {
+            "tab_id": "t2",
+            "url": "https://example.invalid/notice?token=secret",
+            "title": "公告",
+        }
+    ]
+    assert "t2" in payload["new_tabs_hint"]
+    assert "free tab" in payload["new_tabs_hint"]
+    assert payload["frame_count"] == 2
+    assert "free frames" in payload["frames_hint"]
+    record = _records(journal_path)[-1]
+    assert record["summary"]["new_tabs"] == ["t2"]
+    assert "secret" not in journal_path.read_text(encoding="utf-8")
+
+    plain = ops.dispatch("snapshot", {})
+    assert "new_tabs" not in plain
+    assert "new_tabs_hint" not in plain

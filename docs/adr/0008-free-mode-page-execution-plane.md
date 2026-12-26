@@ -192,3 +192,9 @@ skill 不是沙箱。用户选择哪个 Agent 就信任它遵守规则；代码�
   forbidden contract 生效。另以临时 `YT_HW_HOME` 对真实 `free open → snapshot → shot →
   eval → goto → close` 做了端到端冒烟（登录页，不触达真实课程/作业）；共享 profile 的
   Cookie 复用与双向锁冲突提示见 ADR 0009 的验证记录。
+
+> 后续修订（M1/M2）：上面“只作用于当前页主文档、不跟随新标签页”的 MVP 边界已被取代。
+> `snapshot` 增加了带文本可点击容器、匿名控件兜底命名和 `selected`/`expanded`；新增
+> `free tabs`/`free tab` 与 `free frames`/`free frame`。新标签页与 iframe 会被显式列出/
+> 提示，但仍不会自动切换或自动合并读取。当前契约以 [自由模式](../free-mode.md) 和
+> [CLI 契约](../../skills/yt-hw-free/references/cli-contract.md) 为准。

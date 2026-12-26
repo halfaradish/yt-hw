@@ -252,3 +252,250 @@ def test_invalid_arguments_raise_clear_errors_without_waiting(
         driver.evaluate("  ")
     with pytest.raises(FreeModeError, match="direction"):
         driver.scroll(direction="sideways", amount=10)
+
+
+_COURSE_FIXTURE = """<!doctype html>
+<html>
+<head>
+  <title>Course home</title>
+  <style>.course-card, .tab { cursor: pointer; }</style>
+</head>
+<body>
+  <div class="tabs">
+    <div role="tab" aria-selected="true" class="tab" data-tab="学习日志">学习日志</div>
+    <div class="tab" data-tab="公告">公告</div>
+    <div class="tab" data-tab="成绩单">成绩单</div>
+  </div>
+  <div id="tab-out">学习日志</div>
+  <div class="course-list">
+    <div class="course-card" data-course="汇编程序设计">
+      <span>汇编程序设计</span><span>2026 秋</span>
+    </div>
+    <div class="course-card" data-course="数据结构">
+      <span>数据结构</span>
+      <button class="icon-btn" aria-label=""><svg width="12" height="12"></svg></button>
+    </div>
+  </div>
+  <div id="out">none</div>
+  <script>
+    document.querySelectorAll('.tab').forEach((el) => el.addEventListener('click', () => {
+      document.getElementById('tab-out').innerText = el.dataset.tab;
+      document.querySelectorAll('.tab').forEach((tab) => {
+        tab.setAttribute('aria-selected', tab === el ? 'true' : 'false');
+      });
+    }));
+    document.querySelectorAll('.course-card').forEach((el) => el.addEventListener('click', () => {
+      document.getElementById('out').innerText = 'selected:' + el.dataset.course;
+    }));
+    document.querySelectorAll('.icon-btn').forEach((el) => el.addEventListener('click', (event) => {
+      event.stopPropagation();
+      document.getElementById('out').innerText = 'btn:' + el.parentElement.dataset.course;
+    }));
+  </script>
+</body>
+</html>
+"""
+
+
+def test_snapshot_labels_pointer_cards_and_tabs(browser_page: tuple[Page, Path]) -> None:
+    page, session_dir = browser_page
+    page.set_content(_COURSE_FIXTURE)
+    driver = _driver(page, session_dir)
+
+    snapshot = driver.snapshot()
+    assert snapshot["frame_id"] == "f0"
+    assert snapshot["frame_count"] == 1
+    assert all(element["name"] for element in snapshot["elements"])
+
+    logbook = _element(snapshot, role="tab", name="学习日志")
+    assert logbook.get("selected") is True
+    notice = _element(snapshot, role="clickable", name="公告")
+    _element(snapshot, role="clickable", name="成绩单")
+    assembly = next(
+        element for element in snapshot["elements"] if "汇编程序设计" in element["name"]
+    )
+    assert assembly["role"] == "clickable"
+    data_structure = _element(snapshot, role="button", name="数据结构")
+    assert sum("数据结构" in element["name"] for element in snapshot["elements"]) == 1
+
+    driver.click(ref=str(assembly["ref"]))
+    assert driver.evaluate("document.getElementById('out').innerText") == {
+        "result": "selected:汇编程序设计"
+    }
+    driver.click(ref=str(data_structure["ref"]))
+    assert driver.evaluate("document.getElementById('out').innerText") == {"result": "btn:数据结构"}
+    driver.click(ref=str(notice["ref"]))
+    assert driver.evaluate("document.getElementById('tab-out').innerText") == {"result": "公告"}
+
+    after = driver.snapshot()
+    assert _element(after, role="clickable", name="公告").get("selected") is True
+    assert "selected" not in _element(after, role="tab", name="学习日志")
+
+
+_FRAME_FIXTURE = """<!doctype html>
+<html>
+<head><title>Outer</title></head>
+<body>
+  <button id="outer">外层按钮</button>
+  <iframe id="lesson" name="lesson" srcdoc="
+    <html><head><title>Inner</title></head><body>
+      <h1>帧内正文</h1>
+      <button id='inner' onclick='this.textContent=`clicked-in-frame`'>帧内按钮</button>
+      <input id='field' aria-label='帧内输入'>
+    </body></html>">
+  </iframe>
+</body>
+</html>
+"""
+
+
+def test_frames_switch_snapshot_and_ref_actions(browser_page: tuple[Page, Path]) -> None:
+    page, session_dir = browser_page
+    page.set_content(_FRAME_FIXTURE)
+    driver = _driver(page, session_dir)
+
+    main_snapshot = driver.snapshot()
+    assert main_snapshot["tab_id"] == "t1"
+    assert main_snapshot["frame_id"] == "f0"
+    assert main_snapshot["frame_count"] == 2
+    _element(main_snapshot, role="button", name="外层按钮")
+
+    frames = driver.frames()
+    assert frames["active_frame_id"] == "f0"
+    assert frames["tab_id"] == "t1"
+    main_frame = frames["frames"][0]
+    child = frames["frames"][1]
+    assert main_frame["is_main"] is True and main_frame["parent_frame_id"] is None
+    assert child["frame_id"] == "f1"
+    assert child["name"] == "lesson"
+    assert child["parent_frame_id"] == "f0"
+    assert child["is_main"] is False
+    assert child["accessible"] is True
+    assert child["visible"] is True
+    assert child["in_viewport"] is True
+    assert child["url"] == "about:srcdoc"
+
+    switched = driver.switch_frame("f1")
+    assert switched == {
+        "switched": True,
+        "frame_id": "f1",
+        "frame_url": "about:srcdoc",
+        "tab_id": "t1",
+    }
+    inner = driver.snapshot()
+    assert inner["url"] == page.url
+    assert inner["frame_id"] == "f1"
+    assert inner["frame_url"] == "about:srcdoc"
+    assert "帧内正文" in inner["text"]
+    inner_button = _element(inner, role="button", name="帧内按钮")
+    driver.click(ref=str(inner_button["ref"]))
+    assert driver.evaluate("document.getElementById('inner').textContent") == {
+        "result": "clicked-in-frame"
+    }
+    field = _element(driver.snapshot(), role="textbox", name="帧内输入")
+    driver.fill(str(field["ref"]), "内层输入")
+    assert _element(driver.snapshot(), role="textbox", name="帧内输入").get("value") == "内层输入"
+    assert driver.wait(selector="#inner", timeout_ms=2000)["condition"] == "selector"
+
+    assert driver.switch_frame("f0")["frame_id"] == "f0"
+    assert driver.snapshot()["frame_id"] == "f0"
+    _element(driver.snapshot(), role="button", name="外层按钮")
+    with pytest.raises(FreeModeError, match="frame ID"):
+        driver.switch_frame("not-a-frame")
+    with pytest.raises(FreeModeError, match="找不到 frame"):
+        driver.switch_frame("f9")
+
+
+def test_frames_marks_offscreen_iframe_as_not_in_viewport(
+    browser_page: tuple[Page, Path],
+) -> None:
+    page, session_dir = browser_page
+    page.set_content(
+        "<!doctype html><html><body>"
+        "<button>主按钮</button>"
+        "<iframe name='hidden-slider' style='position:absolute; top:-1000000px; left:0' "
+        "srcdoc='<p>请完成安全验证</p>'></iframe>"
+        "</body></html>"
+    )
+    driver = _driver(page, session_dir)
+
+    frames = {frame["name"]: frame for frame in driver.frames()["frames"]}
+    hidden = frames["hidden-slider"]
+    assert hidden["frame_id"] == "f1"
+    assert hidden["accessible"] is True
+    assert hidden["visible"] is True
+    assert hidden["in_viewport"] is False
+    assert frames[""]["in_viewport"] is True
+
+    # The metadata is only a geometric hint; switching is still explicit and
+    # the frame content remains readable for diagnosis without treating it as
+    # a visible challenge.
+    driver.switch_frame("f1")
+    assert "请完成安全验证" in driver.snapshot()["text"]
+
+
+def test_click_detects_new_tab_and_tab_switch_round_trip(
+    browser_page: tuple[Page, Path],
+) -> None:
+    page, session_dir = browser_page
+    for extra in page.context.pages:
+        if extra is not page:
+            extra.close()
+    try:
+        page.set_content(
+            "<!doctype html><html><head><title>原页</title></head><body>"
+            "<div id='state'>原页</div>"
+            "<button onclick=\"window.open('about:blank', '_blank')\">打开新标签页</button>"
+            "</body></html>"
+        )
+        driver = _driver(page, session_dir)
+
+        initial = driver.tabs()
+        assert initial["tabs"] == [
+            {"tab_id": "t1", "title": "原页", "url": page.url, "active": True}
+        ]
+        assert initial["active_tab_id"] == "t1"
+        assert driver.drain_new_tabs() == []
+
+        button = _element(driver.snapshot(), role="button", name="打开新标签页")
+        driver.click(ref=str(button["ref"]))
+        new_tabs = driver.drain_new_tabs()
+        assert len(new_tabs) == 1
+        assert new_tabs[0]["tab_id"] == "t2"
+        assert new_tabs[0]["url"] == "about:blank"
+        assert driver.drain_new_tabs() == []
+
+        tabs = driver.tabs()
+        assert tabs["active_tab_id"] == "t1"
+        assert [(tab["tab_id"], tab["active"]) for tab in tabs["tabs"]] == [
+            ("t1", True),
+            ("t2", False),
+        ]
+        assert "原页" in driver.snapshot()["text"]
+
+        switched = driver.switch_tab("t2")
+        assert switched["switched"] is True
+        assert switched["tab_id"] == "t2"
+        assert switched["url"] == "about:blank"
+        assert driver.evaluate("document.title = '公告'") == {"result": "公告"}
+        new_tab_snapshot = driver.snapshot()
+        assert new_tab_snapshot["tab_id"] == "t2"
+        assert new_tab_snapshot["frame_id"] == "f0"
+        assert new_tab_snapshot["tab_id"] == driver.tabs()["active_tab_id"]
+        titles = {tab["tab_id"]: tab["title"] for tab in driver.tabs()["tabs"]}
+        assert titles == {"t1": "原页", "t2": "公告"}
+
+        assert driver.switch_tab("t1")["tab_id"] == "t1"
+        assert "原页" in driver.snapshot()["text"]
+        for extra in page.context.pages:
+            if extra is not page:
+                extra.close()
+        assert [tab["tab_id"] for tab in driver.tabs()["tabs"]] == ["t1"]
+        with pytest.raises(FreeModeError, match="找不到标签页"):
+            driver.switch_tab("t2")
+        with pytest.raises(FreeModeError, match="标签页 ID"):
+            driver.switch_tab("not-a-tab")
+    finally:
+        for extra in page.context.pages:
+            if extra is not page:
+                extra.close()

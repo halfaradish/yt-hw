@@ -8,6 +8,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Free mode M1/M2 snapshot and navigation improvements:
+  `snapshot` now recognizes text-bearing `cursor:pointer` containers (for
+  example course cards and role-less tabs) as `clickable` elements, labels
+  anonymous icon buttons from their nearest visible card/ancestor text, and
+  reports `selected`/`expanded` ARIA state; it also carries `tab_id`,
+  `frame_id`, `frame_url` and `frame_count`, with a `frames_hint` when iframes
+  exist. Added `yt-hw free tabs|tab` (session tab registry `t1`…, explicit
+  switching, `new_tabs`/`new_tabs_hint` on responses that discover new pages)
+  and `yt-hw free frames|frame` (active frame targeting for snapshot/eval/ref
+  actions, `f0` main plus iframe metadata including `in_viewport`/`visible`).
+  New tabs and iframes are surfaced explicitly but never auto-switch or
+  auto-dump; frame/tab switches are journaled as summaries. Original primitives
+  remain backward compatible.
 - Free mode MVP (ADR 0008): a separate page-execution plane.
   `yt-hw free open|close|status` manages a visible Chrome session that reuses
   the default login profile (`YT_HW_HOME/chrome-profile`, revised by ADR 0009)

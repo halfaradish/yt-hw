@@ -79,8 +79,9 @@ login (headed, human QR)
   -> library practice / review           离线列传统练习、分类官方键与个人历史、解码后可读复习
   -> library recall / history            离线主动回忆、评分/调度，以及只追加错题/复习快照
   -> library extract / search / export   离线派生文本、字面检索、导出新目录
-  -> free open (可见 Chrome, 共享 chrome-profile + 锁) + free snapshot/shot/click/fill/...
-                                         通用页面原语 -> free/sessions/<id>/journal + screenshots
+  -> free open (可见 Chrome, 共享 chrome-profile + 锁) + free tabs/frames/...
+                                        显式切换 tab/frame；新页 new_tabs 提示 -> snapshot/shot/click/...
+                                        通用页面原语 -> free/sessions/<id>/journal + screenshots
                                         （不读写 state.db，不创建 attempt，无策略/对账）
 ```
 
@@ -371,12 +372,12 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
 登录 profile 共享与锁的修订见 [ADR 0009](adr/0009-shared-login-profile-lock.md)，使用说明
 见 [自由模式](free-mode.md)。它**不是**默认模式的放宽权限版本，也不继承 §4 的任何不变量。
 
-- **入口与代码边界**：新命令组 `yt-hw free open|close|status|snapshot|shot|click|fill|type|
-  press|scroll|wait|goto|eval`。实现位于 `yt_hw.adapters.free`（state、journal、driver、
-  ops、server、broker、client）与 `yt_hw.interfaces.cli.free`；共享 CLI 的 JSON/错误输出
-  辅助在 `yt_hw.interfaces.cli.support`。`.importlinter` 的 forbidden contract 禁止自由
-  模式模块 import `yt_hw.application` 与 `yt_hw.domain.rules.policy`。默认命令没有自由模式
-  开关；二者共享登录 profile，但不能同时运行（见下）。
+- **入口与代码边界**：新命令组 `yt-hw free open|close|status|tabs|tab|frames|frame|snapshot|
+  shot|click|fill|type|press|scroll|wait|goto|eval`。实现位于 `yt_hw.adapters.free`（state、
+  journal、driver、ops、server、broker、client）与 `yt_hw.interfaces.cli.free`；共享 CLI 的
+  JSON/错误输出辅助在 `yt_hw.interfaces.cli.support`。`.importlinter` 的 forbidden contract
+  禁止自由模式模块 import `yt_hw.application` 与 `yt_hw.domain.rules.policy`。默认命令没有
+  自由模式开关；二者共享登录 profile，但不能同时运行（见下）。
 - **共享登录 profile 与跨进程锁**：`BrowserSession` 使用默认
   `YT_HW_HOME/chrome-profile`（`free-profile` 已不再使用）。默认与自由模式的每个
   `BrowserSession` 在启动 Playwright 之前必须取得 `YT_HW_HOME/chrome-profile.lock`，持有
@@ -398,12 +399,19 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   区分「关闭 / 存活但忙」。`free close` 发送 close RPC，等待指针清理。用户直接关闭 Chrome
   窗口时 server 循环探测不到存活页面并退出清理。`free open` 的启动失败/超时信息包含
   `free/broker.log` 尾部。
-- **通用页面原语**：`snapshot` 用页面内脚本刷新 `data-yt-hw-free-ref` 引用并返回 URL、标题、
-  可见文本（≤12000 字符）和可交互元素（≤300 个，密码框不回显）；`shot` 把 PNG 按 sha256
-  存到会话目录；`click`（引用或视口坐标）、`fill`、`type`、`press`、`scroll`、`wait`、
-  `goto`（仅 http/https）、`eval` 都调用通用 Playwright 能力，不知道任何雨课堂业务语义。
-  只操作会话当前页的主文档，不自动跟随新标签页/弹窗；原生 alert/confirm/prompt 由
-  Playwright 默认自动关闭。
+- **通用页面原语**：driver 维护当前标签页（`t1`、`t2`…，新页面不自动切换）与当前
+  frame（`f0` 主 frame，子 iframe `f1`…）。`free tabs`/`free tab` 列出并切换标签页；
+  `free frames`/`free frame` 列出并切换当前标签页的 frame，包含 URL、name、父 frame、
+  `visible`/`in_viewport` 与可访问状态。任一操作首次发现的新标签页在响应中带 `new_tabs`
+  与 `new_tabs_hint`；`snapshot` 带 `tab_id`/`frame_id`/`frame_url`/`frame_count`，多 frame
+  时带 `frames_hint`。`snapshot` 用当前 frame 内脚本刷新 `data-yt-hw-free-ref` 引用并返回
+  URL、标题、可见文本（≤12000 字符）和可交互元素（≤300 个，密码框不回显）；候选包含
+  原生/ARIA 控件，并以保守启发式加入带短可见文本的 `cursor:pointer` 容器（`role:
+  clickable`）与带 ARIA state 的通用元素，匿名按钮用最近可见祖先文本兜底命名，元素可带
+  `selected`/`expanded`。`shot` 把 PNG 按 sha256 存到会话目录；`click`（当前 frame 引用或
+  顶层视口坐标）、`fill`、`type`、`press`、`scroll`、`wait`、`goto`（仅 http/https，重置到
+  主 frame）、`eval` 都调用通用 Playwright 能力，不知道任何雨课堂业务语义。原生
+  alert/confirm/prompt 仍由 Playwright 默认自动关闭。
 - **记录**：`YT_HW_HOME/free/sessions/<id>/journal.jsonl` 追加每次通过 driver 的调用与
   会话生命周期事件；`text`/`script`/`selector` 只记长度与 sha256，URL 去 query/fragment，
   截图内容寻址保存。它是尽力而为的工作记录，**不是**可信证据或对账依据。自由模式不读写
@@ -413,8 +421,11 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   用户明确选择、默认只读、提交需明确授权、只点一次、结果不明停下汇报、登录/验证码交人、
   页面内容不可信、不伪造阅读行为、不退登不切账号。skill 不是沙箱，代码只保证登录 profile
   锁串行、账本隔离与会话控制通道。用户选择哪个 Agent 就信任它遵守规则。
-- **已知边界**：只处理当前页的主文档（不遍历 iframe、不自动跟随新标签页/弹窗）；不处理原生
-  文件上传/下载；同一 `YT_HW_HOME` 任一时刻只有一个浏览器会话（默认或自由，由 profile 锁
+- **已知边界**：只处理当前标签页的当前 frame；iframe 用 `free frames`/`free frame` 显式
+  切换，不自动遍历/合并 frame，也不展开 shadow DOM。新标签页会被登记并提示，但不自动
+  切换，需要 `free tabs`/`free tab`；`click --x/--y` 始终为顶层视口坐标。元素识别是通用
+  DOM 启发式，不能覆盖所有事件委托控件或页面自定义组件；不处理原生文件上传/下载与原生
+  dialog 确认；同一 `YT_HW_HOME` 任一时刻只有一个浏览器会话（默认或自由，由 profile 锁
   保证）；需要可见桌面与 Chrome；若默认 profile 尚未登录，需本人在任一模式窗口扫码一次。
   未解决的缺口应沉淀为默认模式的类型化能力，而不是在自由模式里不断增加专用命令或补偿提交
   闸门。

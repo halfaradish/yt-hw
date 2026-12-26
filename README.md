@@ -117,12 +117,20 @@ yt-hw free open --json        # 可见 Chrome + 共享默认登录 profile；默
 yt-hw free snapshot --json    # Agent 看页面文本与可点击的 eN 引用
 yt-hw free click --ref e3 --json
 yt-hw free shot --json        # 看课件/图片；截图存到本机会话目录
+yt-hw free tabs --json        # 新标签页不会自动切换；先看 tab_id，再 free tab t2
+yt-hw free frames --json      # 正文在 iframe 时看 frame 列表，再 free frame f1
+yt-hw free frame f1 --json
 yt-hw free close --json
 ```
 
 - 原语还包括 `fill`、`type`、`press`、`scroll`、`wait`、`goto`、`eval`、`status`；都是通用
   浏览器能力，不包含任何雨课堂题型/提交逻辑。完整契约见 [自由模式](docs/free-mode.md) 与
   [skill 契约](skills/yt-hw-free/references/cli-contract.md)。
+- **元素、标签页与 iframe**：`snapshot` 会为课程卡片、无角色 tab 等带可见文本的可点击容器
+  补 `role: "clickable"` 的 `eN` 引用与标签，并带当前 `tab_id`、`frame_id`、`frame_count`。
+  新标签页不会自动跟随，但响应会提示 `new_tabs`；用 `free tabs` 查看、`free tab t2` 切换。
+  正文在 iframe 时用 `free frames` 查看并用 `free frame f1` 切换；`goto`/切换 tab 后回到
+  主 frame `f0`，切换后重新 `snapshot`（旧 `eN` 只对生成它的 frame 有效）。
 - **没有策略闸门、人工确认、attempt 账本或未决提交对账**；点击是否生效要 Agent 自己
   用页面状态确认。`yt-hw report` / `sync` 看不到自由模式的操作，也不会替它对账。
 - 授权规则写在 [yt-hw-free skill](skills/yt-hw-free/SKILL.md)：默认只读，提交须用户明确
