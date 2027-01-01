@@ -485,10 +485,14 @@ def test_subjective_upload_uses_encrypted_sts_and_submit_builds_answer_object() 
     payload = session.requests[-1]["json_body"]
     assert payload["classroom_id"] == 900001
     assert payload["problem_id"] == 700001
-    assert payload["content"] == "<p>正文</p>"
-    assert payload["time"] == "0"
-    assert payload["oSubject"]["isuploading"] is False
-    file_item = payload["oSubject"]["attachments"]["filelist"][0]
+    assert "content" not in payload
+    assert "time" not in payload
+    assert "oSubject" not in payload
+    answer = payload["answer"]
+    assert answer["content"] == "<p>正文</p>"
+    assert answer["time"] == "0"
+    assert answer["oSubject"]["isuploading"] is False
+    file_item = answer["oSubject"]["attachments"]["filelist"][0]
     assert file_item == {
         "fileName": "answer.pdf",
         "fileUrl": uploaded[0].file_url,

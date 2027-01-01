@@ -72,8 +72,9 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 
 ## 命令一览
 
-除交互式 `subjective approve` 外，每个命令都支持 `--json`：成功时 stdout 是一个纯 JSON 值；失败时为
-`{"ok": false, "error": {"type": "...", "message": "..."}}`。
+每个命令都支持 `--json`：成功时 stdout 是一个纯 JSON 值；失败时为
+`{"ok": false, "error": {"type": "...", "message": "..."}}`。`subjective approve` 的
+非交互 JSON 入口必须同时传 `--yes`，表示已先向用户展示摘要、说明风险并取得明确授权。
 
 | 命令 | 作用 |
 |---|---|
@@ -88,14 +89,14 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 | `yt-hw subjective preview --answers FILE [--leaf ID]` | 校验本地主观题答案单并生成 HTML 预览；不联网、不建提案、不上传、不提交。 |
 | `yt-hw subjective propose --solver agent\|manual --answers FILE [--leaf ID]` | 校验答案单、把附件固化到 blob、生成主观题提案和预览；不上传、不提交。 |
 | `yt-hw subjective list [--limit N]` | 离线列出最近的主观题提案。 |
-| `yt-hw subjective approve <proposal_id>` | **用户交互式操作**：显示摘要并要求确认；只记录精确答案哈希，不提交；不支持 `--json`。 |
+| `yt-hw subjective approve <proposal_id> [--yes] [--json]` | 显示摘要并要求确认；只记录精确答案哈希，不提交。`--yes` 供 Agent 在取得用户明确最终授权后使用；`--json` 必须与 `--yes` 同用。 |
 | `yt-hw subjective submit <proposal_id> [--leaf ID]` | 校验确认、上传已确认附件、一次 POST 并用 GET 对账；未决返回退出码 3。 |
 | `yt-hw propose [--solver ...] [--answers FILE]` | 为待答题目生成提案，只写本机，不提交。 |
 | `yt-hw run [--mode ...] [--solver ...] [--answers FILE] [--leaf ID ...]` | 计划 → 解题 → 策略闸门 → 提交 → 复核。默认 `auto` 会逐题自动提交；`--mode` 还可取 `dry-run`、`review`。 |
 | `yt-hw review list [--limit N]` | 查看最近提案、当前状态与自动决策（默认 30，最多 500；不联网）。 |
 | `yt-hw review edit <proposal_id> --answers JSON [--confidence 0-1] [--explanation TEXT]` | 用人工答案创建一个新提案；旧的确认不会匹配新答案。 |
 | `yt-hw review approve <proposal_id>` | 把该提案的精确答案登记为人工确认；只记录确认，不提交。 |
-| `yt-hw sync` | 只读 GET 复核未决提交；绝不重发。仍有未决时退出码为 3。 |
+| `yt-hw sync [--release ATTEMPT_ID]` | 默认只读 GET 复核未决提交，绝不重发；仍有未决时退出码为 3。`--release` 仅在用户核对平台页面未提交并明确授权后，将该条主观题 `unknown` 人工释放为 `not_applied`（仍会先 GET 校验，Agent 用 `--yes --json`）。 |
 | `yt-hw report [--limit N]` | 查看本机账本结果、未决提交与最近提案统计（不联网）。 |
 | `yt-hw skill path [--name ...]` / `yt-hw skill export <skills-dir> [--name ...]` | 查看或导出随安装包分发的 Agent skill；不联网。 |
 | `yt-hw library ...` | 只读课程资料库。完整命令、提取边界与导出结构见 [library.md](library.md)。 |
@@ -150,8 +151,10 @@ Agent skill 中的裸 `yt-hw` 调用仍需要全局安装或控制台脚本在 P
 
 ## 主观题：预览、确认与单次提交
 
-主观题采用“Agent 起草 → 用户预览并确认 → CLI 单次提交”。没有 `auto` 模式，不会进入 `run`；
-上传和 POST 只会在用户执行 `subjective approve` 后发生。完整契约见 [主观题](subjective.md)。
+主观题采用“Agent 起草 → 用户预览并明确授权 → CLI 单次提交”。没有 `auto` 模式，不会进入 `run`；
+上传和 POST 只会在记录 `subjective approve` 确认后发生。用户可自己交互确认；Agent 必须先展示
+摘要和风险并取得明确最终授权，之后才可代跑 `subjective approve --yes --json` 与
+`subjective submit --json`。完整契约见 [主观题](subjective.md)。
 
 ```powershell
 yt-hw subjective questions --json
@@ -159,8 +162,10 @@ yt-hw subjective questions --leaf <leaf_id> --json
 yt-hw subjective preview --answers .\subjective-answers.json --json
 yt-hw subjective propose --solver agent --answers .\subjective-answers.json
 yt-hw subjective list
-yt-hw subjective approve <proposal_id>   # 仅用户执行；只记录确认
-yt-hw subjective submit <proposal_id>    # 单次提交并用 GET 对账
+yt-hw subjective approve <proposal_id>                  # 用户本人交互确认；只记录确认
+yt-hw subjective approve <proposal_id> --yes --json     # Agent 取得用户明确最终授权后
+yt-hw subjective submit <proposal_id> --json            # 单次提交并用 GET 对账
+yt-hw sync --release <attempt_id> [--yes] [--json]      # 用户核对页面未提交并授权后的人工释放
 ```
 
 答案单是本地 JSON，至少包含 `problem_id`、`fingerprint`，以及 `content_text`、`content_html` 或
@@ -170,9 +175,12 @@ yt-hw subjective submit <proposal_id>    # 单次提交并用 GET 对账
 不加载远程资源；正文只保留有限的安全 HTML 标签。
 
 `propose` 把附件复制到本机 content-addressed blob，提案的 `answer_hash` 绑定题目、最终正文和
-附件顺序；之后修改原文件不会改变已确认内容。`approve` 是交互式命令：显示摘要后询问，只有确认
-才写入 `Confirmation`。`submit` 重新 GET 校验状态和确认，再上传附件（如有）并只 POST 一次；
-超时/5xx 会记为 `unknown` 并不再自动重发。`yt-hw sync` 负责只读对账，`report` 可回看结果。
+附件顺序；之后修改原文件不会改变已确认内容。`approve` 默认显示摘要并交互询问；`--yes` 只供
+已经向用户展示摘要、说明风险并取得明确最终授权的 Agent 使用，成功才写入 `Confirmation`。
+`submit` 重新 GET 校验状态和确认，再上传附件（如有）并只 POST 一次；超时/5xx 会记为
+`unknown` 并不再自动重发。`yt-hw sync` 默认只读对账；用户已在网页核对未提交并明确授权释放时，
+才可用 `sync --release <attempt_id>`（Agent 加 `--yes --json`）把该条主观题未决记录人工记为
+`not_applied`，它不会重发或删账。`report` 可回看结果。
 
 主观题提交的结果状态为 `submitted`、`graded`、`not_applied` 或 `unknown`；`is_right` 不作为
 主观题成绩判断。当前不支持 `pic` 图片作答。请**不要**把主观题答案单传给客观题 `run`。

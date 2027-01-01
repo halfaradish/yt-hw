@@ -65,9 +65,9 @@ from yt_hw.interfaces.cli.support import execute as _execute
 app = typer.Typer(
     name="yt-hw",
     help=(
-        "雨课堂客观题自动答题 + 主观题人工确认后单次提交：本地单用户、可审计、"
+        "雨课堂客观题自动答题 + 主观题用户确认后单次提交：本地单用户、可审计、"
         "默认逐题自动提交客观题，但在最后机会/低置信/未知状态前必须停下；"
-        "主观题不提供自动模式，必须预览并人工确认。另有独立的自由模式 `yt-hw free`"
+        "主观题不提供自动模式，必须预览并取得用户明确授权。另有独立的自由模式 `yt-hw free`"
         "（可见浏览器 + 通用页面原语，没有策略闸门与自动对账）。"
     ),
     no_args_is_help=True,
@@ -84,7 +84,7 @@ library_app = typer.Typer(
 )
 app.add_typer(library_app, name="library")
 subjective_app = typer.Typer(
-    help="主观题受控提交：读题、预览、人工确认、上传附件、单次提交（无 auto）",
+    help="主观题受控提交：读题、预览、用户确认、上传附件、单次提交（无 auto）",
     no_args_is_help=True,
 )
 app.add_typer(subjective_app, name="subjective")
@@ -289,7 +289,8 @@ def _render_subjective_questions(assignments: Sequence[SubjectiveQuestionAssignm
     typer.echo(
         "\n待答主观题读取完成，未生成提案、未提交。"
         "让 Agent 使用 `yt-hw subjective propose --solver agent --answers <答案单.json>` "
-        "生成可审阅提案；后续 `subjective approve` / `subjective submit` 由用户亲自执行。"
+        "生成可审阅提案；向用户展示预览、说明风险并取得明确授权后，"
+        "Agent 可代为运行 `subjective approve --yes --json` 与 `subjective submit --json`。"
     )
 
 
@@ -670,8 +671,10 @@ def subjective_propose(
         else:
             _render_proposal(proposal)
             typer.echo(
-                "\n已生成主观题提案；请先打开预览核对，再运行 "
-                f"`yt-hw subjective approve {proposal.id}`。"
+                "\n已生成主观题提案；请先打开预览核对。需要提交时先向用户展示摘要与风险，"
+                "取得明确授权后再运行 "
+                f"`yt-hw subjective approve {proposal.id} --yes --json` 与 "
+                f"`yt-hw subjective submit {proposal.id} --json`。"
                 "确认只记录哈希，不会自动提交。"
             )
         return 0
@@ -705,10 +708,20 @@ def subjective_list(
 @subjective_app.command("approve")
 def subjective_approve(
     proposal_id: str = typer.Argument(..., help="主观题提案 ID"),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        help="调用方已向用户展示摘要与风险并取得明确授权时直接记录确认，不询问终端",
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON（非交互使用需同时传 --yes）"),
 ) -> None:
-    """在终端显示摘要并要求人工确认；只记录精确答案哈希，不提交。"""
+    """显示摘要并记录用户确认；只记录精确答案哈希，不提交。"""
 
     def action() -> int:
+        if json_mode and not yes:
+            raise ConfigError(
+                "非交互确认需要先向用户展示摘要、说明风险并取得明确授权；确认后传 --yes --json"
+            )
         with build_context(load_config()) as ctx:
             proposal = ctx.store.get_proposal(proposal_id)
             if proposal is None:
@@ -718,27 +731,34 @@ def subjective_approve(
             data = proposal.subjective
             if data is None:
                 raise ConfigError("主观题提案缺少答案数据")
-            typer.echo(f"提案：{proposal.id}")
-            typer.echo(f"题目：{proposal.problem_id}")
-            typer.echo(f"答案哈希：{data.answer_hash}")
-            typer.echo(f"正文 {len(data.content_html)} 字符；附件 {len(data.attachments)} 个")
-            for attachment in data.attachments:
+            if not json_mode:
+                typer.echo(f"提案：{proposal.id}")
+                typer.echo(f"题目：{proposal.problem_id}")
+                typer.echo(f"答案哈希：{data.answer_hash}")
+                typer.echo(f"正文 {len(data.content_html)} 字符；附件 {len(data.attachments)} 个")
+                for attachment in data.attachments:
+                    typer.echo(
+                        f"  - {attachment.file_name}｜{attachment.size} 字节｜"
+                        f"SHA-256 {attachment.sha256}"
+                    )
+                if data.preview_path:
+                    typer.echo(f"预览：{data.preview_path}")
                 typer.echo(
-                    f"  - {attachment.file_name}｜{attachment.size} 字节｜"
-                    f"SHA-256 {attachment.sha256}"
+                    "请先打开预览核对正文、附件、剩余次数，并确认已了解提交会消耗作答机会。"
+                    "确认只记录哈希，不会立即提交。"
                 )
-            if data.preview_path:
-                typer.echo(f"预览：{data.preview_path}")
-            typer.echo("请先打开预览核对正文、附件和剩余次数。确认只记录哈希，不会立即提交。")
-            if not typer.confirm("确认记录这份主观题答案？", default=False):
+            if not yes and not typer.confirm("确认记录这份主观题答案？", default=False):
                 typer.echo("已取消；未记录确认。")
                 return 2
             confirmation = ctx.subjective_review_service().approve(proposal_id)
-        typer.echo(f"已记录确认：{confirmation.id}")
-        typer.echo(f"下一步：yt-hw subjective submit {proposal_id}")
+        if json_mode:
+            _echo_json(confirmation)
+        else:
+            typer.echo(f"已记录确认：{confirmation.id}")
+            typer.echo(f"下一步：yt-hw subjective submit {proposal_id} --json")
         return 0
 
-    _execute(False, action)
+    _execute(json_mode, action)
 
 
 @subjective_app.command("submit")
@@ -917,13 +937,62 @@ def run(
 
 
 @app.command()
-def sync(json_mode: bool = typer.Option(False, "--json", help="输出 JSON")) -> None:
-    """用只读 GET 复核未决提交；绝不重发。仍有未决时退出码为 3。"""
+def sync(
+    release: str | None = typer.Option(
+        None,
+        "--release",
+        help="用户已核对平台页面未提交并授权时，将指定主观题 UNKNOWN 提交释放为 not_applied",
+    ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        help="与 --release 连用：调用方已向用户核对风险并取得明确授权，跳过终端确认",
+    ),
+    json_mode: bool = typer.Option(False, "--json", help="输出 JSON"),
+) -> None:
+    """只用 GET 复核未决提交；绝不重发。仍有未决时退出码为 3。
+
+    ``--release`` 不是自动对账：只有用户已在平台页面核对为未提交并明确授权后，
+    才把指定主观题 UNKNOWN 记录人工释放为 not_applied，且仍会重新 GET 校验。
+    """
 
     def action() -> int:
+        if yes and release is None:
+            raise ConfigError("--yes 只能与 --release 一起使用")
         with build_context(load_config()) as ctx:
             course = ctx.course_service().get_selected_course()
-            report = ctx.reconcile_service().reconcile(course)
+            if release is None:
+                report = ctx.reconcile_service().reconcile(course)
+            else:
+                if json_mode and not yes:
+                    raise ConfigError(
+                        "非交互释放需要用户先核对平台页面为未提交并明确授权；"
+                        "确认后传 --release <attempt_id> --yes --json"
+                    )
+                if not json_mode:
+                    attempt = ctx.store.get_attempt(release)
+                    if attempt is None:
+                        raise ConfigError(f"找不到提交记录 {release}")
+                    typer.echo(
+                        f"提交记录：{attempt.id}｜题目 {attempt.problem_id}｜"
+                        f"HTTP {attempt.http_status if attempt.http_status is not None else '未知'}"
+                        f"｜状态 {attempt.status.value}"
+                    )
+                    typer.echo(
+                        "人工释放只会把这次未决提交记为 not_applied，不会重发请求。"
+                        "请先确认雨课堂页面显示未提交且仍有作答机会。"
+                    )
+                    if not yes and not typer.confirm(
+                        "已核对平台页面并确认授权释放？", default=False
+                    ):
+                        typer.echo("已取消；未修改未决记录。")
+                        return 2
+                item = ctx.reconcile_service().release_subjective_not_applied(course, release)
+                unresolved = item.classification is OutcomeClassification.UNKNOWN
+                report = ReconcileReport(
+                    resolved=() if unresolved else (item,),
+                    unresolved=(item,) if unresolved else (),
+                )
         if json_mode:
             _echo_json(report)
         else:

@@ -5,13 +5,17 @@
 ```text
 Agent 起草答案单
   -> subjective propose   本地校验、附件固化、HTML 预览、生成 READY 提案
-  -> 用户打开预览并运行 subjective approve    只记录精确答案哈希，不提交
-  -> subjective submit    上传已确认的附件，写入 attempt，然后只 POST 一次
+  -> 向用户展示摘要与风险，用户明确授权提交这份提案
+  -> subjective approve    用户本人交互确认，或 Agent 用 --yes --json 代跑；只记录精确答案哈希
+  -> subjective submit     上传已确认的附件，写入 attempt，然后只 POST 一次
   -> GET 对账              submitted / graded / not_applied / unknown
 ```
 
-**没有 `auto` 模式。** 不会进入客观题 `run`；未确认的提案不会上传或提交。Agent 只应
-调用 `questions`、`preview` 和 `propose`；`approve` 与 `submit` 必须由用户在终端明确执行。
+**没有 `auto` 模式。** 不会进入客观题 `run`；未确认的提案不会上传或提交。未获最终授权前，
+Agent 只调用 `questions`、`preview` 和 `propose`；必须先向用户展示这份提案的
+摘要、预览和风险，取得用户针对这份提案的明确最终授权，之后才可以运行
+`subjective approve <proposal_id> --yes --json` 与 `subjective submit <proposal_id> --json`
+代为确认并单次提交；用户也可以自己在终端交互确认。不要用输入管道/重定向伪造确认。
 
 ## 命令
 
@@ -22,8 +26,10 @@ yt-hw subjective preview --answers .\subjective-answers.json --json
 
 yt-hw subjective propose --solver agent --answers .\subjective-answers.json
 yt-hw subjective list
-yt-hw subjective approve <proposal_id>
+yt-hw subjective approve <proposal_id>                  # 用户本人交互确认
+yt-hw subjective approve <proposal_id> --yes --json     # Agent 在取得明确最终授权后
 yt-hw subjective submit <proposal_id> [--json]
+yt-hw sync --release <attempt_id> [--yes] [--json]     # 用户核对页面未提交并授权后的人工释放
 ```
 
 退出码：`propose` / `list` 本地错误为 1；`approve` 取消或 `submit` 被策略挡住为 2；
@@ -71,18 +77,28 @@ Agent 根据题目写本地 JSON 答案单：
   并把附件复制到本机 content-addressed `blobs/` 目录。之后确认、上传都只读该不可变 blob，
   不再读取原路径，所以提案后改原文件不会改变已确认内容。
 
-## 提案与人工确认
+## 提案与用户确认
 
 `subjective propose` 生成 `kind=subjective` 的 `AnswerProposal`，其中 `answers=null`，
 `subjective` 保存最终正文 HTML、附件 SHA-256 列表、题目指纹、预览路径和 `answer_hash`。
 `answer_hash` 绑定 `problem_id + 最终正文 HTML + 按顺序的附件 SHA-256`。提案状态为 `ready`，
 此时**不会上传附件、不会发送 POST**。
 
-`subjective approve` 是用户动作：
+`subjective approve` 记录用户对这份精确答案的确认（不上传、不提交）：
 
-1. 在终端显示题目、答案哈希、正文长度、附件清单（含 SHA-256）、预览路径；
-2. 用交互式确认询问是否记录这份答案（不提供 `--json` 或非交互快捷开关）；
-3. 确认后才写入 `Confirmation`，其 `answers_hash` 等于该主观题的 `answer_hash`。
+1. 用户本人运行时，在终端显示题目、答案哈希、正文长度、附件清单（含 SHA-256）、预览路径，
+   并用交互式确认询问是否记录这份答案；
+2. Agent 运行时，必须先向用户展示 `proposal_id`、预览路径、正文/附件摘要、`answer_hash`、
+   剩余次数与截止时间，并说明风险：提交会消耗一次作答机会，提交后通常不能修改或撤回；
+   平台故障或网络超时会停在未决状态，工具不会自动重发。用户在看到摘要后明确同意提交
+   这份提案，Agent 才可运行 `yt-hw subjective approve <proposal_id> --yes --json`；
+   不拿开头笼统的“帮我做作业/做完提交”当作最终授权；
+3. `--yes` 跳过终端询问，`--json` 必须与 `--yes` 同用（否则报 `ConfigError`、退出码 1）；
+   成功返回 `Confirmation` JSON（含 `proposal_id`、`answers_hash`），不发起网络请求。
+4. 确认后才写入 `Confirmation`，其 `answers_hash` 等于该主观题的 `answer_hash`。
+
+`--yes` 不是自动提交开关，只表示调用方已完成展示并取得用户授权；Agent 不得在未授权时
+使用，也不得用 `echo y |`、输入重定向或脚本伪造默认的交互式确认。
 
 `approve` 不提交。若当前题目不再是 `open`、没有剩余次数、题目指纹变化、附件 blob 缺失或
 预览文件不存在，会拒绝确认。如果同一题目、同一答案哈希已有确认，会复用已有确认而不重复写入。
@@ -103,7 +119,8 @@ Agent 根据题目写本地 JSON 答案单：
    `fileSize`、`_fileSize`）；上传失败尚未提交，可稍后重跑；
 4. 重新 GET 当前作业，校验题目指纹、状态、剩余次数和确认仍然有效；
 5. 先把真实 `filelist` 与正文写入本地 `AttemptRecord`（`prepared`），再 POST 一次
-   `problem_apply`，payload 是主观题形态的 `answer` 对象；
+   `problem_apply`；payload 顶层是 `classroom_id`、`problem_id` 与 `answer`，其中 `answer`
+   是包含 `content`、`time`、`oSubject`（附件 `filelist`）的对象，与网页端一致；
 6. 根据 POST 响应和后续 GET 对账。
 
 规则：
@@ -116,8 +133,32 @@ Agent 根据题目写本地 JSON 答案单：
   - 平台已给分或 `status=4`：`graded`；
   - 送出不明确或 GET 看不到变化：`unknown`。
 - 主观题**不使用 `is_right` 判定成绩**：已批改的主观题 `is_right=false` 也可能有分数。
-- `unknown` 只能通过 `yt-hw sync` 的只读 GET 对账解除；`yt-hw report` 可查看记录。
+- `unknown` 只能通过 `yt-hw sync` 的只读 GET 对账，或下文的用户人工核对释放解除；
+  `yt-hw report` 可查看记录。
 - 若平台状态显示无剩余机会、已提交或已批改，`subjective submit` 会拒绝，不会重复提交。
+
+## 未决提交与人工核对释放
+
+超时、断网或 5xx 后，服务端可能已经落库也可能没有；仅仅看到 GET 仍是 `state=open`、
+剩余次数未变，不能由程序自动证明“未提交”，因此 `unknown` 先保留阻断，绝不自动重发。
+`yt-hw sync` 只做 GET；一旦服务端出现 `submitted` / `graded` 证据就按真实结果结算。
+
+如果用户在雨课堂网页核对后确认**未提交**、仍有作答机会，并明确授权释放这次未决记录，
+可以运行：
+
+```powershell
+yt-hw sync --release <attempt_id>   # 交互确认；Agent 在用户明确授权后加 --yes --json
+```
+
+`--release` 只用于主观题 `unknown` 且不是 2xx 响应的记录；它仍会重新 GET：
+
+- 若服务端已经出现提交/批改证据，按服务端证据结算，不记为 `not_applied`；
+- 若题目仍为 `open`，才把该条记为 `not_applied`（outcome 的 `note` 标明是人工核对，
+  不是服务端证明），解除本地阻断；它不会重发 POST、不会删除账本；
+- `--json` 不带 `--yes` 会报 `ConfigError` 且不改记录；Agent 只能在用户明确说已核对
+  页面并授权释放后调用，不能因为一次 5xx 就自行释放。
+
+释放不是提交；之后若要再次提交，仍需重新向用户展示风险并取得明确授权。
 
 对账和策略结果会进入同一份本机记录：`attempt` 状态为 `prepared` / `responded` /
 `unknown` / `settled`；结果分类为 `submitted`、`graded`、`not_applied`、`unknown`。新增的

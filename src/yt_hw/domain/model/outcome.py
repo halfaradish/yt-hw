@@ -24,6 +24,7 @@ class Outcome(DomainModel):
     score_delta: float | None = None
     revealed_key: dict[str, list[str]] | list[str] | JsonValue | None = None
     created_at: datetime
+    note: str = ""
 
     @property
     def solved(self) -> bool:

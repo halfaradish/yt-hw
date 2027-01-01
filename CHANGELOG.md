@@ -122,6 +122,30 @@ All notable changes to this project are documented here. The format follows
   attachment `filelist`; new `submitted`/`graded` statuses avoid treating
   `is_right` as a grade for subjective questions.
 
+### Fixed
+
+- Subjective `problem_apply` now nests `content`, `time` and `oSubject` under
+  the top-level `answer` object like the web client. The previous flattened
+  body made Yuketang return HTTP 500 after a successful attachment upload.
+  Added contract and unit regressions, including attachment-only submissions
+  with empty text.
+
+### Changed
+
+- After showing the exact proposal summary and risks and receiving the user's
+  explicit final authorization, an Agent may now run
+  `yt-hw subjective approve <id> --yes --json` and
+  `yt-hw subjective submit <id> --json`. The bundled `yt-hw-homework` skill,
+  README and docs describe this authorized workflow. There is still no auto
+  mode; interactive confirmation remains the default and `--yes` without the
+  user's authorization is forbidden.
+- Added explicit `yt-hw sync --release <attempt_id> [--yes] [--json]` for
+  user-verified subjective `unknown` attempts that are still `open` and were
+  not accepted with a 2xx response. It re-GETs first, records `not_applied`
+  with a manual-review note when appropriate, never resends, and leaves
+  automatic `sync` reconciliation conservative. `Outcome` gained an optional
+  `note` field for manual reconciliation audit.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

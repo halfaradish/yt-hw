@@ -357,6 +357,117 @@ def test_uncertain_post_stays_unknown_and_reconcile_can_resolve_it(tmp_path: Pat
         store.close()
 
 
+def test_manual_release_of_uncertain_5xx_requires_explicit_call_and_unblocks(
+    tmp_path: Path,
+) -> None:
+    problem = _subjective_problem()
+    store, blobs, gateway, clock, proposal = _propose(tmp_path, problem)
+    try:
+        SubjectiveReviewService(store, blobs, clock).approve(proposal.id)
+
+        def uncertain(*_args: object) -> SubmitReceipt:
+            raise SubmissionUncertain(
+                "提交收到 HTTP 500，结果不确定",
+                http_status=500,
+                response_hash="e" * 64,
+            )
+
+        gateway.on_subjective_submit = uncertain
+        service = SubjectiveSubmitService(
+            gateway,
+            store,
+            blobs,
+            clock,
+            FakeSleeper(),
+            state_poll_attempts=1,
+        )
+        result = service.submit(COURSE_A, problem.ref.leaf_id, proposal.id)
+        assert result.disposition == "unknown"
+        attempt = result.attempt
+        assert attempt is not None
+        assert attempt.http_status == 500
+
+        reconcile = ReconcileService(gateway, store, clock)
+        still = reconcile.reconcile(COURSE_A)
+        assert len(still.unresolved) == 1
+        assert still.unresolved[0].attempt_id == attempt.id
+
+        released = reconcile.release_subjective_not_applied(COURSE_A, attempt.id)
+        assert released.resolution == "resolved"
+        assert released.classification is OutcomeClassification.NOT_APPLIED
+        assert store.list_unsettled_attempts() == []
+        rows = store.list_outcome_rows(limit=10)
+        assert len(rows) == 1
+        assert rows[0].outcome.classification is OutcomeClassification.NOT_APPLIED
+        assert "人工核对" in rows[0].outcome.note
+        assert len(gateway.subjective_submit_calls) == 1
+
+        gateway.on_subjective_submit = gateway.default_subjective_accept_handler()
+        retried = service.submit(COURSE_A, problem.ref.leaf_id, proposal.id)
+        assert retried.disposition == "settled"
+        assert retried.outcome is not None
+        assert retried.outcome.classification is OutcomeClassification.SUBMITTED
+        assert len(gateway.subjective_submit_calls) == 2
+    finally:
+        store.close()
+
+
+def test_manual_release_uses_server_submitted_evidence_instead_of_manual_not_applied(
+    tmp_path: Path,
+) -> None:
+    problem = _subjective_problem()
+    store, blobs, gateway, clock, proposal = _propose(tmp_path, problem)
+    try:
+        SubjectiveReviewService(store, blobs, clock).approve(proposal.id)
+
+        def uncertain(*_args: object) -> SubmitReceipt:
+            raise SubmissionUncertain("timeout after send", http_status=500, response_hash="f" * 64)
+
+        gateway.on_subjective_submit = uncertain
+        result = SubjectiveSubmitService(
+            gateway, store, blobs, clock, FakeSleeper(), state_poll_attempts=1
+        ).submit(COURSE_A, problem.ref.leaf_id, proposal.id)
+        assert result.attempt is not None
+
+        gateway.mark_subjective_submitted(problem.problem_id, "正文答案", ())
+        item = ReconcileService(gateway, store, clock).release_subjective_not_applied(
+            COURSE_A, result.attempt.id
+        )
+        assert item.resolution == "resolved"
+        assert item.classification is OutcomeClassification.SUBMITTED
+        rows = store.list_outcome_rows(limit=10)
+        assert len(rows) == 1
+        assert rows[0].outcome.classification is OutcomeClassification.SUBMITTED
+        assert rows[0].outcome.note == ""
+    finally:
+        store.close()
+
+
+def test_manual_release_refuses_unknown_created_by_accepted_2xx(tmp_path: Path) -> None:
+    problem = _subjective_problem()
+    store, blobs, gateway, clock, proposal = _propose(tmp_path, problem)
+    try:
+        SubjectiveReviewService(store, blobs, clock).approve(proposal.id)
+        gateway.on_subjective_submit = lambda *_args: SubmitReceipt(
+            http_status=200,
+            accepted=True,
+            response_blob_sha=None,
+        )
+        result = SubjectiveSubmitService(
+            gateway, store, blobs, clock, FakeSleeper(), state_poll_attempts=2
+        ).submit(COURSE_A, problem.ref.leaf_id, proposal.id)
+        assert result.disposition == "unknown"
+        assert result.attempt is not None
+        with pytest.raises(ConfigError, match="2xx"):
+            ReconcileService(gateway, store, clock).release_subjective_not_applied(
+                COURSE_A, result.attempt.id
+            )
+        assert len(store.list_unsettled_attempts()) == 1
+        assert store.list_outcome_rows(limit=10) == []
+    finally:
+        store.close()
+
+
 def test_upload_failure_is_held_without_attempt_or_post(tmp_path: Path) -> None:
     problem = _subjective_problem()
     store, blobs, gateway, clock, proposal = _propose(
@@ -532,9 +643,12 @@ def test_subjective_payload_shape_contains_filelist() -> None:
     )
     assert payload["classroom_id"] == 900001
     assert payload["problem_id"] == 2001
-    assert payload["content"] == "<p>正文</p>"
-    assert payload["time"] == "0"
-    assert payload["oSubject"] == {
+    assert set(payload) == {"classroom_id", "problem_id", "answer"}
+    answer = payload["answer"]
+    assert isinstance(answer, dict)
+    assert answer["content"] == "<p>正文</p>"
+    assert answer["time"] == "0"
+    assert answer["oSubject"] == {
         "attachments": {
             "filelist": [
                 {
@@ -548,6 +662,28 @@ def test_subjective_payload_shape_contains_filelist() -> None:
         },
         "isuploading": False,
     }
+
+
+def test_subjective_payload_with_only_attachment_still_uses_answer_object() -> None:
+    problem = make_problem(
+        QuestionType.SUBJECTIVE,
+        problem_id="2001",
+        leaf_id="leaf-subj",
+        exercise_id="ex-subj",
+    )
+    uploaded = UploadedAttachment(
+        file_name="第8次作业.pdf",
+        file_url="https://cdn.example.invalid/exercise_attachment/0/answer.pdf",
+        file_type="pdf",
+        file_size="350.75KB",
+        size_bytes=359166,
+    )
+    payload = build_problem_apply_subjective_payload("900001", problem, "", (uploaded,))
+    assert set(payload) == {"classroom_id", "problem_id", "answer"}
+    answer = cast(dict[str, Any], payload["answer"])
+    assert answer["content"] == ""
+    assert answer["time"] == "0"
+    assert answer["oSubject"]["attachments"]["filelist"][0]["fileName"] == "第8次作业.pdf"
 
 
 def _key_material() -> bytes:
@@ -640,12 +776,14 @@ class _WorkflowContext:
         propose: SubjectiveProposeService,
         review: SubjectiveReviewService,
         submit: SubjectiveSubmitService,
+        gateway: FakeGateway,
     ) -> None:
         self.store = store
         self._courses = courses
         self._propose = propose
         self._review = review
         self._submit = submit
+        self._reconcile = ReconcileService(gateway, store, FakeClock())
 
     def __enter__(self) -> _WorkflowContext:
         return self
@@ -665,6 +803,9 @@ class _WorkflowContext:
     def subjective_submit_service(self) -> SubjectiveSubmitService:
         return self._submit
 
+    def reconcile_service(self) -> ReconcileService:
+        return self._reconcile
+
 
 def test_cli_propose_approve_and_submit_requires_explicit_confirmation(
     tmp_path: Path,
@@ -680,6 +821,7 @@ def test_cli_propose_approve_and_submit_requires_explicit_confirmation(
             SubjectiveProposeService(store, preview, clock),
             SubjectiveReviewService(store, blobs, clock),
             SubjectiveSubmitService(gateway, store, blobs, clock, FakeSleeper()),
+            gateway,
         )
         monkeypatch.setenv("YT_HW_HOME", str(tmp_path / "home"))
         monkeypatch.setattr(cli_main, "build_context", lambda _config: fake_context)
@@ -727,5 +869,103 @@ def test_cli_propose_approve_and_submit_requires_explicit_confirmation(
         assert result["disposition"] == "settled"
         assert result["outcome"]["classification"] == "submitted"
         assert len(gateway.subjective_submit_calls) == 1
+    finally:
+        store.close()
+
+
+def test_cli_agent_approve_yes_json_and_manual_release(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    problem = _subjective_problem()
+    store, blobs, gateway, clock, preview, _questions = _setup(tmp_path, problem)
+    try:
+        courses = CourseService(gateway, store)
+        fake_context = _WorkflowContext(
+            store,
+            courses,
+            SubjectiveProposeService(store, preview, clock),
+            SubjectiveReviewService(store, blobs, clock),
+            SubjectiveSubmitService(
+                gateway, store, blobs, clock, FakeSleeper(), state_poll_attempts=1
+            ),
+            gateway,
+        )
+        monkeypatch.setenv("YT_HW_HOME", str(tmp_path / "home"))
+        monkeypatch.setattr(cli_main, "build_context", lambda _config: fake_context)
+        sheet = _write_sheet(tmp_path, problem, content_text="授权后由 Agent 提交")
+        proposed = runner.invoke(
+            cli_main.app,
+            ["subjective", "propose", "--answers", str(sheet), "--json"],
+        )
+        assert proposed.exit_code == 0, proposed.stdout
+        payload = json.loads(proposed.stdout)
+        proposal_id = payload["id"]
+        answer_hash = payload["subjective"]["answer_hash"]
+
+        refused = runner.invoke(
+            cli_main.app,
+            ["subjective", "approve", proposal_id, "--json"],
+        )
+        assert refused.exit_code == 1
+        error = json.loads(refused.stdout)
+        assert error["ok"] is False
+        assert error["error"]["type"] == "ConfigError"
+        assert store.find_confirmation(problem.problem_id, answer_hash) is None
+
+        approved = runner.invoke(
+            cli_main.app,
+            ["subjective", "approve", proposal_id, "--yes", "--json"],
+        )
+        assert approved.exit_code == 0, approved.stdout
+        confirmation = json.loads(approved.stdout)
+        assert confirmation["proposal_id"] == proposal_id
+        assert confirmation["answers_hash"] == answer_hash
+        assert store.find_confirmation(problem.problem_id, answer_hash) is not None
+
+        def uncertain(*_args: object) -> SubmitReceipt:
+            raise SubmissionUncertain(
+                "提交收到 HTTP 500，结果不确定",
+                http_status=500,
+                response_hash="a" * 64,
+            )
+
+        gateway.on_subjective_submit = uncertain
+        submitted = runner.invoke(
+            cli_main.app,
+            ["subjective", "submit", proposal_id, "--json"],
+        )
+        assert submitted.exit_code == 3, submitted.stdout
+        attempt_id = json.loads(submitted.stdout)["attempt"]["id"]
+
+        still = runner.invoke(cli_main.app, ["sync", "--json"])
+        assert still.exit_code == 3, still.stdout
+        assert len(json.loads(still.stdout)["unresolved"]) == 1
+
+        release_without_yes = runner.invoke(
+            cli_main.app,
+            ["sync", "--release", attempt_id, "--json"],
+        )
+        assert release_without_yes.exit_code == 1
+        assert json.loads(release_without_yes.stdout)["error"]["type"] == "ConfigError"
+        assert len(store.list_unsettled_attempts()) == 1
+
+        released = runner.invoke(
+            cli_main.app,
+            ["sync", "--release", attempt_id, "--yes", "--json"],
+        )
+        assert released.exit_code == 0, released.stdout
+        report = json.loads(released.stdout)
+        assert report["unresolved"] == []
+        assert report["resolved"][0]["classification"] == "not_applied"
+        assert store.list_unsettled_attempts() == []
+
+        gateway.on_subjective_submit = gateway.default_subjective_accept_handler()
+        retried = runner.invoke(
+            cli_main.app,
+            ["subjective", "submit", proposal_id, "--json"],
+        )
+        assert retried.exit_code == 0, retried.stdout
+        assert json.loads(retried.stdout)["outcome"]["classification"] == "submitted"
     finally:
         store.close()

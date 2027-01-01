@@ -44,7 +44,13 @@ def build_problem_apply_subjective_payload(
     content_html: str,
     attachments: Sequence[UploadedAttachment],
 ) -> dict[str, JsonValue]:
-    """Build the exact ``answer`` object used by the web client for subjective tasks."""
+    """Build the exact subjective ``problem_apply`` body used by the web client.
+
+    The web client nests the editable answer state (``content``, ``time`` and
+    ``oSubject``) under the top-level ``answer`` field, just like objective
+    answer payloads. Sending those fields at the top level makes the server
+    reject the request.
+    """
 
     filelist: list[JsonValue] = [
         {
@@ -56,13 +62,16 @@ def build_problem_apply_subjective_payload(
         }
         for attachment in attachments
     ]
-    return {
-        "classroom_id": _platform_id(classroom_id),
-        "problem_id": _platform_id(problem.problem_id),
+    answer: dict[str, JsonValue] = {
         "content": content_html,
+        "time": "0",
         "oSubject": {
             "attachments": {"filelist": filelist},
             "isuploading": False,
         },
-        "time": "0",
+    }
+    return {
+        "classroom_id": _platform_id(classroom_id),
+        "problem_id": _platform_id(problem.problem_id),
+        "answer": answer,
     }

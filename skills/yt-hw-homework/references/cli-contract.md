@@ -3,7 +3,8 @@
 本文件是 `SKILL.md` 的机器可读细节参考。命令默认输出中文人类文本；**Agent 必须加
 `--json` 并解析 JSON**。成功时 stdout 是单个 JSON 值；配置/文件错误时为
 `{"ok": false, "error": {"type": "...", "message": "..."}}`。
-例外是用户交互式的 `subjective approve`：它故意不支持 `--json`，且 Agent 不得调用。
+本人交互式 `subjective approve` 默认不带 `--json`；Agent 在展示摘要、告知风险并取得
+用户明确最终授权后，使用 `subjective approve <proposal_id> --yes --json`。
 
 ## 0. 命令入口与随包 skill
 
@@ -186,15 +187,17 @@ yt-hw questions --json [--leaf <leaf-id> ...]
 `propose` 进程变成 exit 1，必须检查每个 proposal 的 `status`、`failure_reason`、
 `validation_issues`。
 
-## 4. Agent 不应调用的命令
+## 4. Agent 不应自行调用的命令
 
 - `login` / `use`：登录与选课由用户本人处理；
 - `review edit` / `review approve`：人工闸门，必须由用户亲自执行；
-- `subjective approve` / `subjective submit`：主观题确认与提交必须由用户亲自执行；
+- 未取得用户明确最终授权时，不得调用 `subjective approve` / `subjective submit`
+  （包括 `subjective approve --yes`）；不得用管道、重定向或脚本伪造交互式确认。
+  授权后的 Agent 调用方式见第 5 节；
 - 不要假设存在 `agent next` / `agent list` / `agent submit`；
 - 任何直接访问 SQLite、浏览器 profile、Cookie 或平台 HTTP 接口的操作。
 
-## 5. 主观题命令（Agent 只到 propose）
+## 5. 主观题命令（起草预览；取得明确授权后可代理确认和提交）
 
 ### 5.1 `yt-hw subjective questions --json [--leaf <leaf-id>]`
 
@@ -230,17 +233,30 @@ yt-hw questions --json [--leaf <leaf-id> ...]
   不联网写平台、不上传、不提交。`--solver` 只允许 `agent` 或 `manual`（默认 `agent`）。
 - 若题目指纹变化、状态不是 `open` 或没有剩余机会，`propose` 返回错误 JSON，不落提案。
 
-### 5.3 `yt-hw subjective approve <proposal_id>`（仅用户）
+### 5.3 `yt-hw subjective approve <proposal_id> [--yes] [--json]`
 
-- 交互式显示摘要并要求确认；不支持 `--json`。用户取消退出码 2，不写入确认。
+- 默认在终端显示摘要并要求确认；用户取消退出码 2，不写入确认，不上传也不提交。
+- `--yes` 表示调用方已向用户展示摘要与风险并取得明确最终授权，跳过终端询问；不发起
+  任何网络请求，只记录精确 `answer_hash` 对应的 `Confirmation`。Agent **不得在未授权时
+  传 `--yes`**，也不得用管道/重定向伪造默认的交互式确认。
+- `--json` 必须与 `--yes` 一起使用；否则退出码 1、输出 `ConfigError` 错误 JSON，不写入
+  确认。成功时返回 `Confirmation` JSON：`id`、`problem_id`、`proposal_id`、
+  `answers_hash`、`created_at`。
 - 用户确认后才写入 `Confirmation(problem_id, answers_hash)`，其中 `answers_hash` 就是
   主观题的 `answer_hash`；只记录确认，不上传、不 POST。
-- 当前题目指纹/状态、预览文件或附件 blob 校验失败时拒绝。**Agent 不得调用。**
+- 当前题目指纹/状态、预览文件或附件 blob 校验失败时拒绝。
+- Agent 授权流程：`propose` → 向用户展示 `proposal_id`、预览路径、正文/附件摘要、
+  `answer_hash`、剩余次数与截止时间，说明提交会消耗作答机会且通常不可撤回 →
+  用户明确同意提交这份提案 → 运行
+  `yt-hw subjective approve <proposal_id> --yes --json` 并核对返回的 `proposal_id` 与
+  `answers_hash` → 再运行 `yt-hw subjective submit <proposal_id> --json`。
 
-### 5.4 `yt-hw subjective submit <proposal_id> [--leaf id] --json`（仅用户）
+### 5.4 `yt-hw subjective submit <proposal_id> [--leaf id] --json`
 
 - 需要完全匹配的 `Confirmation`、当前 `open` 状态和剩余机会；否则返回 `held`/`denied`
   （`disposition`），退出码 2，不发送 POST。
+- Agent 只可在 5.3 所述明确最终授权后调用；授权后由 Agent 执行，不要要求用户自己输入
+  命令。`approve` 失败、退出码非 0 或哈希不一致时停止，不要调用 `submit`。
 - 有附件时先 GET 上传凭据、解密短期 STS、上传已确认 blob 到 OSS，并构造 `filelist`
   （`fileName`/`fileUrl`/`fileType`/`fileSize`/`_fileSize`）；上传失败或上传后状态变化
   时不会提交。上传发生在用户确认之后。
@@ -249,10 +265,22 @@ yt-hw questions --json [--leaf <leaf-id> ...]
   `not_applied`）、`unknown`（退出码 3；可能有 `outcome=null`）、`held` / `denied`
   （退出码 2，未发送或未通过闸门）。
 - POST 超时/5xx/429 均不自动重试；429 和明确 4xx 记录为 `not_applied`，2xx 后最多 GET
-  对账三次。`unknown` 先只读运行 `yt-hw sync --json`，仍未决就交用户，不要重发。
+  对账三次。只有 `disposition=settled` 且 `outcome.classification` 为 `submitted`/`graded`
+  才算已提交/已批改；`not_applied` 不是已提交。
+- `unknown` 先只读运行 `yt-hw sync --json`，仍未决就交用户核对，不要重发。
 - `is_right` 不用于主观题成绩；有 `status=4` 或已给非负分且已有提交时判为 `graded`。
 - `yt-hw subjective list [--json] [--limit N]` 可离线查看最近的主观题提案；
   `yt-hw report --json` 可查看含主观题结果的账本。
 
-Agent 只允许调用 5.1、5.2 以及只读的 `subjective list` / `report` / `sync`；
-**不得调用 5.3/5.4，也不得绕过交互提示伪造确认。**
+### 5.5 `yt-hw sync --release <attempt_id> [--yes] [--json]`（人工核对后释放）
+
+- `yt-hw sync --json` 本身永不改为 `not_applied`：5xx/超时后 GET 若仍看不到变化，就保留
+  `unknown`，不要因为状态没变就自动猜测未提交。
+- 只有用户明确告诉你：已在雨课堂页面核对该条**未提交**、仍可作答，并授权释放这次未决
+  记录后，Agent 才可调用 `yt-hw sync --release <attempt_id> --yes --json`（或用户在终端
+  交互确认不带 `--yes` 的版本）。
+- 该命令仍先 GET 复核：若服务端已显示 submitted/graded，按服务端结果结算；若仍为
+  `open` 且该 attempt 是主观题 `unknown` 且不是 2xx 响应，才记为 `not_applied`，并在
+  outcome 的 `note` 标明人工核对；不会重发 POST、不会删除账本。非交互 `--json` 不带
+  `--yes` 会报 `ConfigError`，不改记录。
+- 释放后若要再次提交，仍需重新向用户展示风险并取得明确最终授权。

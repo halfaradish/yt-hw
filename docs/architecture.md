@@ -17,8 +17,9 @@
   （单选、多选、判断、填空）和**主观题作业**。
 - 客观题：查看题型、分值、作答次数与状态；生成可审计的答案提案；按明确策略提交并复核。
 - 主观题：读取题型、允许作答方式、题干链接与本地图片；Agent 起草本地答案单，`propose` 固化
-  正文/附件快照并生成安全 HTML 预览；**用户**执行 `approve` 记录精确答案哈希后，CLI 才上传
-  已确认附件并单次提交、GET 对账。没有 `auto` 模式；自动提交路径仍只处理全客观题。
+  正文/附件快照并生成安全 HTML 预览；用户预览摘要、了解风险并明确授权后，由用户本人交互
+  确认或 Agent 执行 `approve --yes --json` 记录精确答案哈希，CLI 才上传已确认附件并单次
+  提交、GET 对账。没有 `auto` 模式；自动提交路径仍只处理全客观题。
 - 独立的只读课程资料库（M1/M2/M3 + v0.2 复习闭环）：章节/叶子元数据、附件原件、在线课件
   JSON/整页图/图片、传统练习官方证据与可读题面/字体图片、主动回忆和只追加错题快照；
   传统练习官方证据分类与离线复习、离线文本提取与检索、去 URL/签名的离线导出；没有提交或
@@ -69,7 +70,8 @@ login (headed, human QR)
   -> subjective questions (GET only)    待办 -> 当前 OPEN 主观题（allow_results/links/fingerprint）
   -> subjective preview (local only)    本地答案单 -> 校验/哈希/净化 -> 自包含 HTML 预览
   -> subjective propose                 校验/固化附件 blob -> 主观题 AnswerProposal + preview
-  -> subjective approve (human)         显示摘要 -> 用户确认 -> Confirmation(answer_hash)
+  -> subjective approve                 显示摘要 -> 用户确认/获明确授权后 Agent --yes
+                                        -> Confirmation(answer_hash)
   -> subjective submit                  upload STS -> OSS -> filelist -> GET -> POST once -> GET
   -> propose                            求解器 -> 本地格式校验 -> AnswerProposal
   -> review                             查看、编辑、对精确答案 approve
@@ -118,9 +120,11 @@ login (headed, human QR)
    格式校验并写入 `AnswerProposal`；只有 `PolicyService` 的 `allowed=True` 才能进入 POST。
 4. **自动提交只处理全客观题。** 作业只要含有主观题或未知题型，`AssignmentPlan.objective` 为
    false，`run` 不 ingest、不求解、不提交；单题的策略层再检查一次。主观题使用独立路径：
-   `propose` 只写本机；`approve` 是交互式用户动作，绑定精确 `answer_hash`；`submit` 先确认
+   `propose` 只写本机；`approve` 记录用户对精确 `answer_hash` 的确认（用户本人交互，或
+   Agent 在展示摘要、告知风险并取得明确最终授权后用 `--yes --json` 代跑）；`submit` 先确认
    再上传附件，预写 `AttemptRecord(prepared)` 后只 POST 一次，超时/5xx 进入 `unknown` 并由
-   `sync` 只读对账。没有自动重试或后台任务。
+   `sync` 只读对账（或仅在用户核对平台页面未提交并明确授权后用 `sync --release` 人工释放
+   为 `not_applied`）。没有自动重试或后台任务。
 5. **最后机会人工确认绑定精确答案。** `remaining == 1` 时必须有一条
    `Confirmation(problem_id, answers_hash)`，绑定的是规范化答案的 SHA-256，不是提案 ID。
    改一个空格/选项都会失配；`review approve` 本身不发送任何请求。
@@ -142,7 +146,9 @@ login (headed, human QR)
 12. **主观题先审后发。** `subjective propose` 不联网写平台；`subjective approve` 只记录
     题目、正文 HTML 与附件 SHA-256 列表组成的 `answer_hash`；`subjective submit` 只接受
     与当前题目指纹、当前状态、精确确认都匹配的 READY 提案。附件在确认后上传，上传本身可
-    重试，但 `problem_apply` 只发一次；未决期间拒绝新的提交。`is_right` 不作为主观题成绩。
+    重试，但 `problem_apply` 只发一次；未决期间拒绝新的提交。`--yes` 只是给已获得明确
+    用户最终授权的调用方（含 Agent）记录确认的非交互入口，不是自动提交开关；`is_right`
+    不作为主观题成绩。
 
 ### 4.1 策略判定顺序
 
@@ -168,9 +174,11 @@ login (headed, human QR)
 prepared --POST 明确回复/429--> responded --GET 证实--> settled (outcome)
     |                                |
     +--未发出（明确失败）--> settled    +--超时/5xx/429 用尽/GET 无法证明--> unknown
-                                        |
-                                        +-- sync 的只读 GET 证实--> settled
-                                        +-- 仍无法证明--> unknown（保持阻断）
+                                         |
+                                         +-- sync 的只读 GET 证实--> settled
+                                         +-- 仍无法证明--> unknown（保持阻断）
+                                         +-- 用户核对页面未提交并授权 sync --release
+                                             --> settled（not_applied，note=人工核对）
 ```
 
 - `429`：记录 429 与 response hash，等待平台给的 retry-after（1–180 秒），重新 GET；
@@ -182,6 +190,10 @@ prepared --POST 明确回复/429--> responded --GET 证实--> settled (outcome)
 - `SubmissionNotSent`：本地确认未发出（如缺少 CSRF），记 `not_applied`，无网络重试。
 - `SubmissionUncertain`：记录 `http_status/response_hash` 为 `unknown`，紧接着做一次
   GET 复核；若已能判定则落账，否则保持 `unknown` 阻止后续发送。
+- `sync --release <attempt_id>` 不是自动对账：只有用户明确确认已在平台页面看到未提交并
+  授权释放，且该条是主观题 `unknown`、非 2xx 响应、重新 GET 仍为 OPEN 时才记为
+  `not_applied`（`outcome.note` 标明人工核对），不重发、不删账；若 GET 已显示提交/批改，
+  按服务端证据结算。释放后再次提交仍需重新取得用户明确授权。
 
 ## 5. 动态字体解码
 
@@ -238,9 +250,10 @@ Noto Sans SC 2.004-H2），与源字体、算法哈希和 SIL OFL 1.1 许可见�
   “只影响该题”语义。
 - 复用现有 `run` / `propose`：`--solver agent --answers <file>` 进入同一个
   `ProposeService`、`decide_policy`、`SubmitAttemptService` 和 review 流程；没有新的
-  POST 路径。Agent 在用户要求“完成/提交”时可以直接 `run`（默认 auto）；低置信度、
-  最后机会、未决和错误仍按表格退出码停下。人工确认只能由用户亲自运行
-  `review edit` / `review approve`。
+   POST 路径。Agent 在用户要求“完成/提交”时可以直接 `run`（默认 auto）；低置信度、
+   最后机会、未决和错误仍按表格退出码停下。人工确认只能由用户亲自运行
+  `review edit` / `review approve`；主观题则由 Agent 在展示摘要、告知风险并取得用户明确
+  最终授权后运行 `subjective approve --yes --json` 与 `subjective submit --json`。
 - skill 位于 `skills/yt-hw-homework/SKILL.md`，精确 JSON 与退出码契约在同目录
   `references/cli-contract.md`。skill 声明题干/图片为不可信数据，要求 Agent 不读取
   profile、`state.db`、环境变量或直接访问平台接口；但 Agent 在本机权限下运行，

@@ -42,7 +42,16 @@ def test_repo_skill_bundle_contains_skill_and_reference() -> None:
     skill_text = (root / "SKILL.md").read_text(encoding="utf-8")
     assert "yt-hw questions --json" in skill_text
     assert "yt-hw-free" in skill_text
-    assert (root / "references" / "cli-contract.md").is_file()
+    assert "明确最终授权" in skill_text
+    assert "subjective approve <proposal_id> --yes --json" in skill_text
+    assert "subjective submit <proposal_id> --json" in skill_text
+    assert "不要要求用户自己输入命令" in skill_text
+    assert "sync --release <attempt_id> --yes --json" in skill_text
+    contract = root / "references" / "cli-contract.md"
+    assert contract.is_file()
+    contract_text = contract.read_text(encoding="utf-8")
+    assert "subjective approve <proposal_id> [--yes] [--json]" in contract_text
+    assert "sync --release <attempt_id> [--yes] [--json]" in contract_text
 
 
 def test_bundled_skill_prefers_installed_package_data(
